@@ -12,7 +12,7 @@ import * as S from "./shootout.mjs";
 
 const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 export const MAX_PLAYERS = 8;
-export const TIME = { room: 24 * 3600e3, pick: 15000, away: 5000, lateCalls: 5000, reveal: 5600, squads: 9000, prep: 20000, half: 40000, break: 10000, lead: 2400, penKick: 900, penWalk: 3500, penPick: 10000, penShow: 3000, fullTime: 6000 };
+export const TIME = { room: 24 * 3600e3, pick: 15000, away: 5000, lateCalls: 5000, reveal: 5600, squads: 9000, sign: 20000, signed: 5000, prep: 20000, half: 40000, break: 10000, lead: 2400, penKick: 900, penWalk: 3500, penPick: 10000, penShow: 3000, fullTime: 6000 };
 export const SPEEDS = [1, 2, 3];
 export const EMOTES = ["👏", "🔥", "😂", "😱", "😭", "😡"];
 const EMOTE = { gap: 700, keep: 4000 }; // ms between one player's emojis, and how long each is sent out for
@@ -71,6 +71,15 @@ function resolveKick(room, now, rng) {
   for (const id of room.order) if (id !== kick.shooter && id !== kick.keeper && room.picks[id] === outcome) byId(room, id).calls += R.CALL_POINTS[outcome];
   room.phase = "reveal"; room.startsAt = now; room.until = now + TIME.reveal;
 }
+
+// The squads are shown before the cup. If someone has a gap and there are stars left out of a full squad, they get time to
+// pick one. Computers, and anyone who doesn't choose in time, are given what's left.
+const canSign = room => R.spareStars(room.kicks, room.order).some(s => room.order.some(id => !isAuto(byId(room, id)) && R.hasRoom(room.kicks, id, s.card)));
+function openSquads(room, now) {
+  const open = canSign(room); if (!open) R.shareOut(room.kicks, room.order);
+  room.phase = "squads"; room.startsAt = now; room.until = now + (open ? TIME.sign : TIME.squads);
+}
+function signedUp(room, now) { if (!canSign(room)) { R.shareOut(room.kicks, room.order); room.until = Math.min(room.until, now + TIME.signed); } }
 
 // A cup round: time to set up, then every match kicks off together. startsAt is kick-off.
 function startCupRound(room, line, now, rng) {
@@ -133,8 +142,9 @@ function tick(room, now, rng) {
   if (!room.until || now < room.until) return false;
   if (room.phase === "reveal") {
     if (room.k + 1 < room.kicks.length) startKick(room, room.k + 1, now, rng);
-    else { room.phase = "squads"; room.startsAt = now; room.until = now + TIME.squads; }
+    else openSquads(room, now);
   } else if (room.phase === "squads") {
+    R.shareOut(room.kicks, room.order);
     startCupRound(room, R.bracket(room.order.map(id => ({ id, rating: squadOf(room, id).rating })), rng), now, rng);
   } else return false;
   return true;
@@ -189,6 +199,8 @@ function view(room, me, now) {
       result: shown ? { shot: kick.shot, dive: kick.dive, goal: kick.goal, winner: kick.winner, calls: Object.fromEntries(Object.entries(room.picks).filter(([id]) => id !== kick.shooter && id !== kick.keeper)) } : null,
     };
   }
+  if (room.phase === "squads" && canSign(room))
+    v.spare = R.spareStars(room.kicks, room.order).map(({ card, from }) => ({ card: CARDS[card], from, room: room.order.filter(id => R.hasRoom(room.kicks, id, card)) }));
   if (room.phase === "cup" || room.phase === "done")
     v.cup = cupView(room, me, now);
   v.emotes = (room.emotes || []).filter(e => now - e.t < EMOTE.keep).map(({ n, by, v }) => ({ n, by, v }));
@@ -234,6 +246,14 @@ const ACTIONS = {
     if (!(duel ? R.DIRS : ["goal", "save"]).includes(body.v)) fail(400, "That isn't a valid choice.");
     room.picks[me.id] = body.v; me.missed = 0;
   },
+  // Pick up a star that didn't fit in someone else's squad.
+  sign(room, me, body, now) {
+    if (room.phase !== "squads") fail(409, "The squads are already settled.");
+    if (!room.order.includes(me.id)) fail(403, "You're in from the next game.");
+    if (!R.spareStars(room.kicks, room.order).some(s => s.card === body.card)) fail(409, "That star has already gone.");
+    if (!R.hasRoom(room.kicks, me.id, body.card)) fail(409, "You don't have room for that star.");
+    R.give(room.kicks, me.id, body.card); me.missed = 0; signedUp(room, now);
+  },
   // Formation, style, tactics or line-up. Before kick-off it's free; after that it counts from the next break in play.
   plan(room, me, body, now) {
     const m = room.phase === "cup" && room.cup.at(-1).matches.find(m => m.a === me.id || m.b === me.id);
@@ -271,7 +291,7 @@ const ACTIONS = {
   },
   leave(room, me, body, now, rng) {
     if (room.phase === "lobby" || !room.order.includes(me.id)) room.players = room.players.filter(p => p !== me);
-    else { me.left = true; if (room.phase === "kick" && !room.picks[me.id]) autoPick(room, me.id, rng); }
+    else { me.left = true; if (room.phase === "kick" && !room.picks[me.id]) autoPick(room, me.id, rng); if (room.phase === "squads") signedUp(room, now); }
     if (room.host === me.id) room.host = room.players.find(p => !isAuto(p))?.id ?? null;
   },
 };

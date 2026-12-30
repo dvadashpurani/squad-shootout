@@ -219,7 +219,13 @@ function kick() {
 /* Squads */
 function squads() {
   const teams = view.players.filter(p => p.playing).sort((a, b) => b.squad.rating - a.squad.rating);
-  show("squads", `<div class="head"><h2>The squads are in</h2><p>Next up: the cup, with you in charge.</p></div><div class="teams ${teams.length === 2 ? "pair" : ""}" id="teams"></div>`);
+  show("squads", `<div class="head" id="head"></div><div id="market"></div><div class="teams ${teams.length === 2 ? "pair" : ""}" id="teams"></div>`);
+  // Stars that didn't fit in a full squad: anyone with a gap can pick them up.
+  const spare = view.spare || [], forMe = spare.filter(s => s.room.includes(view.me)), others = [...new Set(spare.flatMap(s => s.room))].filter(id => !mine(id)).map(name);
+  put("head", forMe.length ? `<h2>Pick up a spare star</h2><p>These didn't fit in a full squad, and you have a gap. Tap one to sign them. <b id="signleft"></b></p>`
+    : spare.length ? `<h2>The squads are in</h2><p>${others.join(" and ")} can now pick from the stars left over. <b id="signleft"></b></p>` : `<h2>The squads are in</h2><p>Next up: the cup, with you in charge.</p>`);
+  if (spare.length) put("signleft", `${Math.max(0, Math.ceil((view.until - now()) / 1000))} seconds left`);
+  put("market", spare.length ? `<div class="market">${(forMe.length ? forMe : spare).map(({ card: c }) => (forMe.length ? `<button data-act="sign" data-id="${c.id}" aria-label="Sign ${esc(c.name)}, ${c.pos}, ${c.rating}">${card(c)}<span>Sign</span></button>` : `<div>${card(c)}</div>`)).join("")}</div>` : "");
   put("teams", teams.map(p => album(p, null, !phone.matches)).join(""));
 }
 
@@ -383,6 +389,7 @@ const ON = {
   // Shown at once for you, then sent to everyone. It doesn't wait for, or hold up, your other moves.
   emote: b => { if (Date.now() - saidAt < 800) return; saidAt = Date.now(); shout(view.me, b.dataset.v); act("emote", { v: b.dataset.v }).then(j => take(j.view), () => {}); },
   leave: () => { if (["kick", "reveal", "squads", "cup"].includes(view.phase) && !confirm("Leave the game? A computer will take over your team.")) return; act("leave").catch(() => {}); exit(); },
+  sign: b => doing("sign", { card: Number(b.dataset.id) }),
   bot: () => doing("bot"), start: () => doing("start"), again: () => doing("again"),
   remove: b => doing("remove", { id: b.dataset.id }),
   pick: b => choose(b.dataset.v), ready: () => doing("ready"), man: b => tapMan(b.dataset.id),
@@ -416,6 +423,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && me
 // Between polls: the countdown, the timed steps of a reveal, and the match clock.
 setInterval(() => {
   if (view?.phase === "cup") return live();
+  if (view?.phase === "squads" && view.spare) return squads();
   if (!view || (view.phase !== "kick" && view.phase !== "reveal")) return;
   if (view.phase === "reveal") kick();
   const clock = $("clock"), left = Math.max(0, Math.ceil((view.until - now()) / 1000)), open = view.phase === "kick";

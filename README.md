@@ -5,7 +5,7 @@ A multiplayer football game for 2 to 8 friends. One of you hosts a room, everyon
 ## How a game goes
 
 1. **The draft.** Each penalty has a star card on it. The shooter and the keeper secretly choose left, centre or right. If they choose differently it's a goal and the shooter gets the star. If they match, it's saved and the keeper gets the star.
-2. **Your squad.** Six start: a goalkeeper, two defenders, a midfielder and two forwards. Two more sit on the bench. Your best players start, and gaps are filled by an academy kid rated 55. If you win more than eight stars, the rest are left out, and step in when someone misses a match.
+2. **Your squad.** Six start: a goalkeeper, two defenders, a midfielder and two forwards. Two more sit on the bench. Your best players start, and gaps are filled by an academy kid rated 55. If you win more than eight stars, the rest are up for grabs: anyone with a gap gets 20 seconds to pick them, and the game hands out what's left. Stars nobody has room for step in when someone misses a match.
 3. **Calling it.** With three or more players, everyone else calls goal or save. A right call makes your academy kids better: +2 rating for a goal, +4 for a save, up to 75.
 4. **The managers.** The last penalty is for two managers. The winner gets one and the other player gets the other, so nobody goes without. With more players there's one of these penalties for each pair, and an odd player out is given a manager. Each manager brings a way of playing.
 5. **The cup.** A live six-a-side knockout, with you in charge. Better squads usually win, but not always.

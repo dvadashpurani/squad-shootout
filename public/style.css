@@ -170,6 +170,7 @@ a{color:#a9c0ff}
 .head{margin:8px 0 18px}
 .head h2{font-size:clamp(34px,5vw,56px);font-stretch:78%}
 .head p{color:var(--mut);font-size:18px;margin-top:6px}
+.market{display:flex;flex-wrap:wrap;gap:14px;justify-content:center;margin:0 0 22px}.market>*{width:112px}.market button{padding:6px;border:1px solid var(--line);border-radius:10px;background:var(--panel2);display:grid;gap:6px;font-weight:800;color:var(--text);cursor:pointer}.market button:hover{background:#3f5be0}
 .teams{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:16px}
 .teams.pair{max-width:900px;margin:auto}
 /* A squad laid out on the pitch */

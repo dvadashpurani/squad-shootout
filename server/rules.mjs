@@ -44,8 +44,8 @@ export function buildKicks(order, rng) {
   if (n % 2) kicks.at(-1).spare = { id: pairs[n - 1], card: bosses[n - 1] };
   return kicks;
 }
-// Every card a player has so far.
-export const cardsOf = (kicks, id) => kicks.filter(k => k.winner).flatMap(k => [
+// Every card a player has so far. `given` names the player who picked up a star its winner had no room for.
+export const cardsOf = (kicks, id) => kicks.filter(k => k.winner).flatMap(k => k.given ? (k.given === id ? [k.card] : []) : [
   ...(k.winner === id ? [k.card] : k.other !== undefined && (k.shooter === id || k.keeper === id) ? [k.other] : []), ...(k.spare?.id === id ? [k.spare.card] : []),
 ]);
 
@@ -65,6 +65,22 @@ export function squad(cardIds, calls = 0) {
   own.sort((a, b) => (a.pos === "GK") - (b.pos === "GK") || b.rating - a.rating); // a spare keeper only if there's no one else
   const bench = Array.from({ length: BENCH }, (_, i) => own[i] ?? kid("ANY"));
   return { slots, bench, out: own.slice(BENCH), manager, rating: Math.round(slots.reduce((s, c) => s + c.rating, 0) / slots.length * 10) / 10 };
+}
+
+/* ---------- Stars left out of a full squad: anyone with a gap can have them ---------- */
+export const spareStars = (kicks, order) => order.flatMap(id => squad(cardsOf(kicks, id)).out.map(c => ({ card: c.id, from: id })));
+// There's room if the star takes an academy kid's place and pushes nobody else out.
+export const hasRoom = (kicks, id, card) => { const own = cardsOf(kicks, id); return !own.includes(card) && squad([...own, card]).out.length === squad(own).out.length; };
+export const give = (kicks, id, card) => { kicks.find(k => k.card === card && k.other === undefined).given = id; };
+// Hands out whatever is left, one each in turn, choosing what helps each team most.
+export function shareOut(kicks, order) {
+  for (let moved = true; moved;) {
+    moved = false;
+    for (const id of order) {
+      const worth = c => squad([...cardsOf(kicks, id), c]).rating * 100 + CARDS[c].rating, [best] = spareStars(kicks, order).map(s => s.card).filter(c => hasRoom(kicks, id, c)).sort((a, b) => worth(b) - worth(a));
+      if (best !== undefined) { give(kicks, id, best); moved = true; }
+    }
+  }
 }
 
 /* ---------- The cup: a knockout, best squads seeded apart, byes for the top seeds ---------- */

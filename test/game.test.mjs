@@ -103,8 +103,11 @@ test("full games with 2 to 8 players finish, and every card goes to the right pl
       v = await s.act(ps[kicks % n], "sync");
       if (++finals > 5000) assert.fail("never finished");
     }
+    const held = [];
     for (const p of v.players) { assert.equal(p.squad.slots.length, 6); assert.equal(p.squad.bench.length, 2); assert.equal(p.squad.manager.pos, "MGR", "nobody goes without a manager");
-      const got = [...[...p.squad.slots, ...p.squad.bench].filter(c => !c.academy), ...p.squad.out, p.squad.manager].map(c => c.id).sort(); assert.deepEqual(got, (expect[p.id] || []).sort()); }
+      const got = [...[...p.squad.slots, ...p.squad.bench].filter(c => !c.academy), ...p.squad.out, p.squad.manager].map(c => c.id), mine = expect[p.id] || [], out = R.squad(mine).out.map(c => c.id); held.push(...got);
+      assert.ok(mine.every(id => got.includes(id) || out.includes(id)), "only stars left out of a full squad can go to someone else"); }
+    assert.deepEqual(held.sort(), Object.values(expect).flat().sort(), "no card is lost or doubled");
     assert.equal(v.cup.at(-1).name, "Final"); assert.equal(v.cup.at(-1).matches[0].winner, v.champion);
     assert.equal(v.cup.reduce((a, r) => a + r.matches.length, 0), n - 1);
     v = await s.act(ps[1], "again"); assert.equal(v.phase, "lobby");
@@ -256,7 +259,7 @@ test("a star who is sent off or hurt misses the next round", async () => {
 });
 
 test("speed: only the host sets it, everyone's match follows, and nothing jumps or shows early", async () => {
-  const s = site(77), [a, b] = await room(s, 2); let v = await s.act(a, "start");
+  const s = site(78), [a, b] = await room(s, 2); let v = await s.act(a, "start");
   assert.equal((await s.try(a, "speed", { v: 2 })).status, 409); while (v.phase !== "cup") { s.t += 1000; v = await s.act(a, "sync"); }
   const r = v => v.cup.at(-1), at = v => (v.now < r(v).clock.at ? v.now - r(v).clock.at : r(v).clock.t + (v.now - r(v).clock.at) * r(v).clock.speed);
   assert.equal((await s.try(b, "speed", { v: 2 })).status, 403); for (const bad of [0, 4, "2", null, 1.5]) assert.equal((await s.try(a, "speed", { v: bad })).status, 400);
@@ -266,7 +269,7 @@ test("speed: only the host sets it, everyone's match follows, and nothing jumps 
   v = await s.act(a, "speed", { v: 1 }); s.t += 1000; v = await s.act(a, "sync"); assert.equal(at(v), 10000); v = await s.act(a, "speed", { v: 3 });
   const from = s.t; let last = 0;
   while (v.phase === "cup") {
-    const m = r(v).matches[0], t = at(v); assert.ok(t >= last); last = t;
+    const m = r(v).matches[0], t = at(v); assert.ok(t >= last); last = t; assert.ok(!m.shoot, "pick a seed that has a winner: shootouts run in real time");
     assert.ok([...m.events, ...m.steps].every(e => e.t <= t + 3 * TIME.lead)); if (!m.over && t < M.fullTime(T)) assert.ok(m.steps.some(x => x.t <= t), "the page always knows where the ball is"); assert.equal(m.over, m.winner !== null);
     s.t += 400; v = await s.act(b, "sync"); assert.ok(s.t - from < 90000);
   }
