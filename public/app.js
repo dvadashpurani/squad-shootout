@@ -6,6 +6,7 @@ import * as sound from "./sound.js";
 
 const COLORS = ["#d63a45", "#0b7fb8", "#7b4fe0", "#c25a10", "#0d8577", "#c7357f", "#5d6b8a", "#94690f"];
 const DIR = { left: "Left", centre: "Centre", right: "Right" };
+const about = boss => esc(boss.about).replace(/\d(-\d)+/, `<span class="nb">$&</span>`); // keeps "3-1-1" on one line
 const HOLD = { stamp: 650, squad: 1300 }; // ms into the reveal: ball lands, then the card changes hands
 const $ = id => document.getElementById(id);
 const main = $("main");
@@ -16,7 +17,7 @@ const main = $("main");
 const KEY = "squad-shootout";
 const read = box => { try { return JSON.parse(box.getItem(KEY)); } catch { return null; } };
 const save = seat => { for (const box of [sessionStorage, localStorage]) try { seat ? box.setItem(KEY, JSON.stringify(seat)) : box.removeItem(KEY); } catch { /* private mode: play on without saving */ } };
-let me = read(sessionStorage), view = null, offset = 0, screen = "", timer = 0, lost = false, held = null, heard = "", busy = false, pitch = null, chosen = null, watching = "", party = null, saidUpTo = -1, saidAt = 0;
+let me = read(sessionStorage), view = null, offset = 0, screen = "", timer = 0, lost = false, held = null, heard = "", heardPen = "", busy = false, pitch = null, chosen = null, watching = "", party = null, saidUpTo = -1, saidAt = 0;
 const now = () => Date.now() + offset;
 
 /* ---------- Talking to the server ---------- */
@@ -37,7 +38,7 @@ function take(v) {
 function schedule() {
   clearTimeout(timer);
   if (!me || !view) return;
-  const every = { lobby: 1500, done: 3000 }[view.phase] || 800, due = view.until ? view.until - now() + 40 : Infinity;
+  const every = { lobby: 1500, done: 3000 }[view.phase] || 800, pens = view.phase === "cup" && !onShow().over && onShow().shoot, due = Math.min(...[view.until, pens?.until, pens?.at > now() && pens.at].filter(Boolean), Infinity) - now() + 40;
   timer = setTimeout(sync, Math.max(150, Math.min(every, due)));
 }
 async function sync() {
@@ -131,10 +132,11 @@ function lobby() {
   show("lobby", `<div class="lobby"><section class="page"><h2>Room code</h2><div class="bigcode">${view.code}</div><div id="invite"></div></section>
     <section class="page"><h2 id="count"></h2><ul class="people" id="people"></ul><div id="go"></div></section>
     <section class="page" style="grid-column:1/-1"><h2>How it works</h2><ul class="rules">
-      <li><b>Win the star</b>A star is up for grabs on every penalty. Score and they join the shooter. Save it and they join the keeper. The last round is for managers.</li>
-      <li><b>Fill your five</b>You need a goalkeeper, a defender, a midfielder and two forwards. Extras go to the bench, and gaps are filled by an academy kid.</li>
+      <li><b>Win the star</b>A star is up for grabs on every penalty. Score and they join the shooter. Save it and they join the keeper.</li>
+      <li><b>Fill your squad</b>Six start: a goalkeeper, two defenders, a midfielder and two forwards. Two more sit on the bench, and academy kids fill any gaps.</li>
+      <li><b>Get your manager</b>The last penalty is for two managers. The winner gets one and the other player gets the other, so nobody goes without.</li>
       <li><b>Call the rest</b>With three or more players, call goal or save when it isn't your kick. Right calls make your academy kids better.</li>
-      <li><b>Manage the match</b>Then it's a live knockout cup. Change formation, tactics and players while it's being played, and watch out for red cards and injuries.</li></ul></section></div>`);
+      <li><b>Manage the match</b>Then it's a live knockout cup. Change formation, tactics and players while it's being played, and watch out for red cards and injuries. If it ends level, you take the penalties yourself.</li></ul></section></div>`);
   const host = mine(view.host), local = ["localhost", "127.0.0.1"].includes(location.hostname);
   put("invite", `${btn("Copy invite link", "copy", "plain")}${local ? `<p class="note">This link only works on this computer. To let friends join, see the README.</p>` : ""}`);
   put("count", `Players: ${view.players.length} of ${view.max}`);
@@ -146,47 +148,61 @@ function lobby() {
 
 /* Penalties */
 const status = p => [mine(p.id) && "you", p.left ? "left, computer playing" : p.away && "away"].filter(Boolean).join(", ");
+const phone = matchMedia("(max-width:560px)"), last = n => esc(n.split(" ").at(-1));
+const spares = (title, cards) => `<div class="spares"><h4>${title}</h4>${cards}</div>`;
 const album = (p, fresh, pitch) => {
-  const q = p.squad, c = q.slots.map(x => card(x, x.id !== undefined && x.id === fresh ? "new" : ""));
+  const q = p.squad, show = x => card(x, x.id !== undefined && x.id === fresh ? "new" : ""), c = q.slots.map(show), bench = spares("Bench", q.bench.map(show).join(""));
   return `<section class="album"><header>${dot(p)}<span>${esc(p.name)} <small>${status(p)}</small></span><span class="r" aria-label="Squad rating ${q.rating.toFixed(1)}">${q.rating.toFixed(1)}</span></header>
-    ${pitch ? `<div class="field"><div class="line">${c[3]}${c[4]}</div><div class="line">${c[2]}</div><div class="line">${c[1]}</div><div class="line">${c[0]}</div></div>` : `<div class="slots">${c.join("")}</div>`}
-    ${q.bench.length ? `<p class="bench">Bench: ${q.bench.map(x => `${esc(x.name)} ${x.rating}`).join(", ")}</p>` : ""}
-    ${q.managers.length ? `<p class="bench">Manager: ${q.managers.map(x => `${esc(x.name)} (${esc(x.tactic)})`).join(" or ")}</p>` : ""}</section>`;
+    ${pitch ? `<div class="board"><div class="field"><div class="line">${c[4]}${c[5]}</div><div class="line">${c[3]}</div><div class="line wide">${c[1]}${c[2]}</div><div class="line">${c[0]}</div></div><div class="dugout">${bench}${q.manager ? spares("Manager", card(q.manager)) : ""}</div></div>` : `<div class="slots">${c.join("")}${bench}</div>`}
+    ${q.manager ? `<p class="bench">Manager: ${esc(q.manager.name)} (${esc(q.manager.tactic)})</p>` : ""}
+    ${q.out.length ? `<p class="bench">Not picked: ${q.out.map(x => `${esc(x.name)} ${x.rating}`).join(", ")}</p>` : ""}</section>`;
 };
 const meFirst = list => list.filter(p => p.playing).sort((a, b) => mine(b.id) - mine(a.id));
+
+// The goal, keeper and ball, for the draft and for penalties after a match. r: what happened, once it's known.
+function scene(keeper, r, landed, choice, open) {
+  const sc = $("scene");
+  sc.style.setProperty("--kc", COLORS[keeper.color]);
+  sc.dataset.phase = r ? "reveal" : "kick"; sc.dataset.shot = r ? r.shot : ""; sc.dataset.dive = r ? r.dive : ""; sc.classList.toggle("goal", !!r?.goal);
+  sc.classList.toggle("aim", !r && open && !choice);
+  for (const z of sc.querySelectorAll("[data-zone]")) z.classList.toggle("on", !r && choice === z.dataset.zone);
+  put("stamp", landed ? `<div class="stamp ${r.goal ? "" : "save"}">${r.goal ? "Goal!" : "Saved!"}</div>` : "");
+}
+const WAYS = [["left", "Left"], ["centre", "Centre"], ["right", "Right"]];
+const choices = (options, choice) => `<div class="opts ${options.length === 2 ? "two" : ""}">${options.map(([v, label]) => btn(label, "pick", choice && choice !== v ? "plain" : "", `data-v="${v}" ${choice ? "disabled" : ""} aria-pressed="${choice === v}"`)).join("")}</div>`;
+function strike(r, landed, good, colour) { // the sounds and confetti for one penalty
+  if (!r) { party?.clear(); sound.whistle(); } else if (!landed) sound.thump(); else if (r.goal) { sound.goal(good); party?.burst(0.5, 0.42, [colour, colour, "#fff", "#f5c64f"], "⚽"); } else { sound.ooh(good); if (good) sound.cheer(); }
+}
 
 function kick() {
   const k = view.kick, shooting = mine(k.shooter), keeping = mine(k.keeper), playing = player(view.me)?.playing, r = k.result;
   const t = r ? now() - view.startsAt : 0, landed = r && t >= HOLD.stamp, swapped = r && t >= HOLD.squad, star = esc(k.card.name);
   if (show("kick", `<div class="kick"><div id="stake"></div><div class="play"><div class="bug" id="bug"></div><div class="scene" id="scene">${SCENE}<div id="stamp"></div><div id="shouts"></div></div><div class="act" id="act"></div><div class="tools">${emojis()}</div></div><div class="albums" id="albums"></div></div>`)) { party = confetti($("scene")); sound.prepare(); }
 
-  put("stake", `${card(k.card)}<div><h2>${shooting ? `Score, and ${star} is yours` : keeping ? `Save it, and ${star} is yours` : `${star} is up for grabs`}</h2><p>${k.card.pos === "MGR" ? `<b>${esc(k.card.tactic)}.</b> ${esc(k.card.about)}<br>` : ""}Penalty ${k.n} of ${k.total}</p></div>`);
+  $("stake").classList.toggle("two", !!k.other);
+  put("stake", k.other ? `<div class="duo">${card(k.card)}${card(k.other)}</div><div><h2>${shooting ? `Score for ${last(k.card.name)}, miss for ${last(k.other.name)}` : keeping ? `Save for ${last(k.card.name)}, concede for ${last(k.other.name)}` : `${last(k.card.name)} or ${last(k.other.name)}?`}</h2><p>${[k.card, k.other].map(c => `<b>${last(c.name)}:</b> ${about(c)}`).join("<br>")}</p><p>Manager penalty${k.of > 1 ? ` ${k.at} of ${k.of}` : ""}</p></div>`
+    : `${card(k.card)}<div><h2>${shooting ? `Score, and ${star} is yours` : keeping ? `Save it, and ${star} is yours` : `${star} is up for grabs`}</h2><p>Penalty ${k.at} of ${k.of}</p></div>`);
   const S = player(k.shooter), K = player(k.keeper);
   put("bug", `<div class="who" ${tint(S)}>${dot(S)}<span><b>${esc(S.name)}</b><span>${shooting ? "You shoot" : "Shooting"}</span></span></div><div class="mid" id="clock"><b></b><span></span></div><div class="who" ${tint(K)}>${dot(K)}<span><b>${esc(K.name)}</b><span>${keeping ? "You're in goal" : "In goal"}</span></span></div>`);
 
-  const sc = $("scene");
-  sc.style.setProperty("--kc", COLORS[player(k.keeper).color]);
-  sc.dataset.phase = view.phase; sc.dataset.shot = r ? r.shot : ""; sc.dataset.dive = r ? r.dive : ""; sc.classList.toggle("goal", !!r?.goal);
-  sc.classList.toggle("aim", !r && (shooting || keeping) && !k.mine);
-  for (const z of sc.querySelectorAll("[data-zone]")) z.classList.toggle("on", !r && k.mine === z.dataset.zone);
-  put("stamp", landed ? `<div class="stamp ${r.goal ? "" : "save"}">${r.goal ? "Goal!" : "Saved!"}</div>` : "");
+  scene(K, r, landed, k.mine, shooting || keeping);
 
   if (r) {
     let text = "&nbsp;", more = "";
     if (swapped) {
-      const w = player(r.winner), benched = w.squad.bench.some(c => c.id === k.card.id), who = mine(r.winner) ? "you" : esc(w.name);
+      const w = player(r.winner), L = r.winner === k.shooter ? K : S, has = list => list.some(c => c.id === k.card.id), who = mine(r.winner) ? "you" : esc(w.name), they = mine(r.winner) ? "you already have" : "they already have";
       text = r.goal ? `${star} joins ${who}!` : `${mine(k.keeper) ? "You save" : `${name(k.keeper)} saves`} it and ${mine(k.keeper) ? "steal" : "steals"} ${star}!`;
-      more = k.card.pos === "MGR" ? `Their team can now play ${esc(k.card.tactic.toLowerCase())}.` : benched ? `Straight to the bench: ${mine(r.winner) ? "you already have" : "they already have"} better.` : `Shot ${DIR[r.shot].toLowerCase()}, dived ${DIR[r.dive].toLowerCase()}.`;
+      if (k.other) text = `${star} joins ${who}, and ${esc(k.other.name)} goes to ${mine(L.id) ? "you" : esc(L.name)}.`;
+      more = k.other ? `${mine(w.id) || mine(L.id) ? `Your team can now play ${esc((mine(w.id) ? k.card : k.other).tactic.toLowerCase())}.` : ""}${k.spare ? ` ${mine(k.spare.id) ? "You get" : `${name(k.spare.id)} gets`} ${esc(k.spare.name)}.` : ""}` : has(w.squad.bench) ? `Straight to the bench: ${they} better.` : has(w.squad.out) ? `Left out for now: ${they} a stronger eight.` : `Shot ${DIR[r.shot].toLowerCase()}, dived ${DIR[r.dive].toLowerCase()}.`;
       const c = r.calls[view.me];
-      if (mine(r.winner)) more = more.replace("Their team", "Your team");
       if (c) more += (c === "goal") === r.goal ? ` You called it, so your academy kids improve.` : ` You called ${c}. Not this time.`;
     }
     put("act", `<p class="outcome">${text}</p><p class="note" style="margin-top:6px">${more}</p>`);
   } else {
-    const options = shooting || keeping ? [["left", "Left"], ["centre", "Centre"], ["right", "Right"]] : [["goal", "Goal<small>Academy +2 if right</small>"], ["save", "Save<small>Academy +4 if right</small>"]];
+    const options = shooting || keeping ? WAYS : [["goal", "Goal<small>Academy +2 if right</small>"], ["save", "Save<small>Academy +4 if right</small>"]];
     const waiting = [k.shooter, k.keeper].filter(id => !k.ready.includes(id) && !mine(id)).map(name);
     put("act", !playing ? `<h3>You're watching this one</h3><p>You'll be in from the next game.</p>`
-      : `<h3>${shooting ? "Where are you shooting?" : keeping ? "Which way are you diving?" : `Will ${name(k.shooter)} score?`}</h3><div class="opts ${options.length === 2 ? "two" : ""}">${options.map(([v, label]) => btn(label, "pick", k.mine && k.mine !== v ? "plain" : "", `data-v="${v}" ${k.mine ? "disabled" : ""} aria-pressed="${k.mine === v}"`)).join("")}</div>
+      : `<h3>${shooting ? "Where are you shooting?" : keeping ? "Which way are you diving?" : `Will ${name(k.shooter)} score?`}</h3>${choices(options, k.mine)}
         ${k.mine ? `<p class="note" style="margin-top:10px">${waiting.length ? `Locked in. Waiting for ${waiting.join(" and ")}.` : "Locked in."}</p>` : ""}`);
   }
   put("albums", meFirst(r && !swapped && held ? held : view.players).map(p => album(p, swapped && p.id === r.winner ? k.card.id : null)).join(""));
@@ -195,8 +211,8 @@ function kick() {
   if (beat !== heard) {
     heard = beat;
     const good = shooting ? r?.goal : keeping ? r && !r.goal : undefined;
-    if (!r) sound.whistle(); else if (!landed) sound.thump(); else if (r.goal) { sound.goal(good); party?.burst(0.5, 0.42, [COLORS[S.color], COLORS[S.color], "#fff", "#f5c64f"], "⚽"); } else { sound.ooh(good); if (good) sound.cheer(); }
-    if (landed) $("live").textContent = r.goal ? `Goal. ${k.card.name} joins ${player(r.winner).name}.` : `Saved. ${k.card.name} joins ${player(r.winner).name}.`;
+    strike(r, landed, good, COLORS[S.color]);
+    if (landed) $("live").textContent = `${r.goal ? "Goal" : "Saved"}. ${k.card.name} joins ${player(r.winner).name}.${k.other ? ` ${k.other.name} goes to ${(r.winner === k.shooter ? K : S).name}.` : ""}`;
   }
 }
 
@@ -204,11 +220,11 @@ function kick() {
 function squads() {
   const teams = view.players.filter(p => p.playing).sort((a, b) => b.squad.rating - a.squad.rating);
   show("squads", `<div class="head"><h2>The squads are in</h2><p>Next up: the cup, with you in charge.</p></div><div class="teams ${teams.length === 2 ? "pair" : ""}" id="teams"></div>`);
-  put("teams", teams.map(p => album(p, null, true)).join(""));
+  put("teams", teams.map(p => album(p, null, !phone.matches)).join(""));
 }
 
 /* Cup: the live match and the manager's controls */
-const FORMS = [["1-1-2", "1-1-2"], ["1-2-1", "1-2-1"], ["2-1-1", "2-1-1"], ["2-0-2", "2-2"]];
+const FORMS = ["2-1-2", "2-2-1", "3-1-1", "1-2-2"].map(f => [f, f]);
 const MINDS = [["defend", "Defend"], ["balanced", "Balanced"], ["attack", "Attack"]];
 const STYLES = [["press", "High press"], ["possession", "Possession"], ["counter", "Counter"]];
 const BEATS = { press: "possession", possession: "counter", counter: "press" };
@@ -220,15 +236,36 @@ const since = () => { const c = round().clock, n = now(); return n < c.at ? n - 
 const pace = () => (now() < round().clock.at ? 1 : round().clock.speed);
 
 function cup() {
-  if (show("cup", `<div class="live"><div class="play"><div class="bug" id="lbug"></div><div class="stage"><div class="pitch3d" id="pitch"></div><div id="flash"></div><div id="shouts"></div></div><div class="tools" id="tools"></div></div><div id="boss"></div><div id="below"><div id="feed"></div><div id="others"></div></div></div>`)) {
-    chosen = null; pitch = livePitch($("pitch"), { time: since, pace, on: heardOnPitch }); sound.prepare();
+  if (show("cup", `<div class="live"><div class="play"><div class="bug" id="lbug"></div><div class="stage"><div class="pitch3d" id="pitch"></div><div class="scene" id="scene" hidden>${SCENE}<div id="stamp"></div><div id="left"></div></div><div id="flash"></div><div id="shouts"></div></div><div class="act" id="act" hidden></div><div class="tools" id="tools"></div></div><div id="boss"></div><div id="below"><div id="feed"></div><div id="others"></div></div></div>`)) {
+    chosen = null; pitch = livePitch($("pitch"), { time: since, pace, on: heardOnPitch }); party = confetti($("scene")); sound.prepare();
   }
   const r = round(), m = onShow(), T = { half: r.half, break: r.break };
   pitch.set(m, T, [m.a, m.b].map(id => COLORS[player(id).color]), `${view.game}:${view.cup.length}:${m.a}`, m.over ? (m.winner === m.a ? 0 : 1) : -1);
-  const fast = r.clock.speed;
-  put("tools", `${mine(view.host) ? `<div class="seg speed" role="group" aria-label="Match speed, for everyone">${[1, 2, 3].map(v => `<button data-act="speed" data-v="${v}" aria-pressed="${v === fast}" aria-label="${v} times speed">${v}x</button>`).join("")}</div>` : `<span class="chip" title="The host sets the speed">Speed ${fast}x</span>`}${emojis()}`);
-  put("boss", m.plan ? desk(m, r) : lineups(m));
+  const fast = r.clock.speed, timed = !r.matches.some(shootingOut) || r.matches.some(x => !x.over && !x.shoot); // penalties run in real time, so the speed only shows while it does something
+  put("tools", `${!timed ? "" : mine(view.host) ? `<div class="seg speed" role="group" aria-label="Match speed, for everyone">${[1, 2, 3].map(v => `<button data-act="speed" data-v="${v}" aria-pressed="${v === fast}" aria-label="${v} times speed">${v}x</button>`).join("")}</div>` : `<span class="chip" title="The host sets the speed">Speed ${fast}x</span>`}${emojis()}`);
+  put("boss", shootingOut(m) ? duel(m) : m.plan ? desk(m, r) : lineups(m));
   live();
+}
+
+/* Penalties after a level match. You shoot and dive yourself, as in the draft. */
+const shootingOut = m => !!m.shoot && !m.over;
+const pensOf = m => [0, 1].map(s => m.pens.filter(k => k.side === s && k.ok).length), pensScore = m => pensOf(m).join("–");
+const duel = m => { const s = m.shoot, side = (c, id, text) => `<div>${card({ pos: "ANY", ...c })}<p><b>${esc(c.name)}</b>${text} for ${mine(id) ? "you" : name(id)}</p></div>`; return `<section class="page versus">${side(s.taker, s.side ? m.b : m.a, "Shooting")}${side(s.keeper, s.side ? m.a : m.b, "In goal")}</section>`; };
+const tally = m => `<div class="tally">${[0, 1].map(s => { const l = m.shoot.kicks.filter(k => k.side === s); return `<div><span>${name(s ? m.b : m.a)}</span>${l.map(k => `<i class="${k.ok ? "ok" : "no"}" role="img" aria-label="${k.ok ? "scored" : "saved"}">${k.ok ? "✓" : "✕"}</i>`).join("")}${"<i></i>".repeat(Math.max(0, 5 - l.length))}</div>`; }).join("")}</div>`;
+function shootout(m) {
+  const on = shootingOut(m); $("pitch").classList.toggle("away", on); $("scene").hidden = $("act").hidden = !on;
+  if (!on) return;
+  const s = m.shoot, r = s.result, S = player(s.side ? m.b : m.a), K = player(s.side ? m.a : m.b), shooting = mine(S.id), keeping = mine(K.id), t = now() - s.at, walk = !r && t < 0, landed = !!r && t >= HOLD.stamp;
+  const T = esc(s.taker.academy ? "The academy kid" : s.taker.name), G = esc(s.keeper.academy ? "the academy kid" : s.keeper.name);
+  scene(K, r, landed, s.mine, (shooting || keeping) && !walk);
+  put("left", r || walk ? "" : `${Math.max(0, Math.ceil((s.until - now()) / 1000))}`);
+  const waiting = [s.side, 1 - s.side].filter(i => !s.ready.includes(i)).map(i => (i ? m.b : m.a)).filter(id => !mine(id)).map(name);
+  put("act", tally(m) + (walk ? `<h3>It goes to penalties</h3><p>Five each, then sudden death.${shooting || keeping ? ` You ${shooting ? "shoot" : "are in goal"} first.` : ""}</p>`
+    : r ? `<p class="outcome">${!landed ? "&nbsp;" : r.goal ? `${T} scores for ${shooting ? "you" : name(S.id)}!` : `${G[0].toUpperCase() + G.slice(1)} saves it for ${keeping ? "you" : name(K.id)}!`}</p>`
+    : shooting || keeping ? `<h3>${shooting ? `${T} steps up. Where are you shooting?` : `${T} steps up. Which way are you diving?`}</h3>${choices(WAYS, s.mine)}${s.mine ? `<p class="note" style="margin-top:10px">Locked in.${waiting.length ? ` Waiting for ${waiting.join(" and ")}.` : ""}</p>` : ""}`
+    : `<h3>${T} against ${G}</h3><p>${name(S.id)} shoots, ${name(K.id)} is in goal.</p>`));
+  const beat = `${view.game}:${view.cup.length}:${m.a}:${s.n}:${walk ? "walk" : r ? "shown" : "aim"}:${landed}`;
+  if (beat !== heardPen) { heardPen = beat; if (!walk) strike(r, landed, shooting ? r?.goal : keeping ? r && !r.goal : undefined, COLORS[S.color]); if (landed) $("live").textContent = `${r.goal ? "Goal" : "Saved"}. Penalties: ${pensScore(m)}.`; }
 }
 
 // Sounds for what just happened on the pitch.
@@ -245,7 +282,8 @@ function heardOnPitch(what, e) {
   else if (what === "yellow") { sound.whistle("long"); say(e.text); }
   else if (what === "hurt") say(e.text);
   else if (what === "sub") sound.tick();
-  else if (what === "pen") { sound.thump(); e.ok ? sound.cheer() : sound.ooh(good); }
+  else if (what === "pen") { if (m.shoot) return; // heard already, as it was taken
+    sound.thump(); e.ok ? sound.cheer() : sound.ooh(good); }
   else if (what === "end") sound.goal(good);
 }
 
@@ -255,11 +293,13 @@ function live() {
   const r = round(), m = onShow(), t = pitch.now(), full = 2 * r.half + r.break, seen = m.events.filter(e => e.t <= t), goals = [0, 1].map(s => seen.filter(e => e.type === "goal" && e.side === s).length);
   const wait = Math.max(1, Math.ceil(-since() / 1000)), min = t <= r.half ? t / r.half * 45 : t < r.half + r.break ? 45 : 45 + (t - r.half - r.break) / r.half * 45, half = t >= r.half && t < r.half + r.break;
   const side = (id, i) => { const p = player(id), x = m.teams[i]; return `<div class="who" ${tint(p)}>${dot(p)}<span><b>${esc(p.name)}${`<i class="bookcard red" role="img" aria-label="red card"></i>`.repeat(seen.filter(e => e.type === "red" && e.side === i).length)}</b><span>${label(FORMS, x.f)}, ${label(STYLES, x.style).toLowerCase()}</span></span></div>`; };
-  put("lbug", `${side(m.a, 0)}<div class="mid"><b>${goals[0]}–${goals[1]}</b><span>${t < 0 ? r.name : m.over ? (m.pens ? "Penalties" : "Full time") : t >= full ? (m.pens ? "Penalties" : "90'") : half ? "Half-time" : `${Math.min(90, Math.floor(min))}'`}</span></div>${side(m.b, 1)}`);
+  put("lbug", `${side(m.a, 0)}<div class="mid"><b>${goals[0]}–${goals[1]}</b><span>${t < 0 ? r.name : shootingOut(m) ? `Penalties ${pensScore(m)}` : m.pens && t >= full ? `Penalties ${pensScore(m)}` : m.over ? "Full time" : t >= full ? "90'" : half ? "Half-time" : `${Math.min(90, Math.floor(min))}'`}</span></div>${side(m.b, 1)}`);
 
   const hold = 2000 + 600 * pace(), goal = seen.findLast(e => e.type === "goal" && t - e.t < hold + 200), news = seen.findLast(e => SHOWN[e.type] && t - e.t < hold - 200);
+  shootout(m);
   let flash = "";
-  if (t < 0) flash = `<div class="count"><b>${wait}</b><span>until kick-off</span></div>`;
+  if (shootingOut(m)) flash = "";
+  else if (t < 0) flash = `<div class="count"><b>${wait}</b><span>until kick-off</span></div>`;
   else if (goal) { const c = m.teams[goal.side].line.find(c => c && c.id === goal.card); flash = `<div class="stamp scorer">${c ? card({ ...c, ...c.card }) : ""}<span>Goal!<small>${c ? esc(c.name) : "The academy kid"}, ${goal.m}'</small></span></div>`; }
   else if (news && t < full) { const c = m.teams[news.side].line[news.p]; flash = `<div class="stamp news ${news.type}">${SHOWN[news.type][0]}<span>${SHOWN[news.type][1]}<small>${c && c.id === news.card ? esc(c.name) : news.card === null ? "Academy kid" : ""}${mine(news.side ? m.b : m.a) && news.type === "hurt" && m.plan?.subs ? ". Make a sub!" : `, ${name(news.side ? m.b : m.a)}`}</small></span></div>`; }
   else if (half) flash = `<div class="count"><b>Half-time</b><span>Second half in ${Math.max(1, Math.ceil((r.half + r.break - t) / 1000))}</span></div>`;
@@ -289,22 +329,20 @@ function man(c, spare) {
   return `<button class="man2 ${lost ? "odd" : ""}" data-act="man" data-id="${c.id}" aria-pressed="${String(c.id) === chosen}" aria-label="${esc(c.name)}, ${c.pos}, rated ${c.rating}, energy ${c.energy}%${lost ? `, out of position, really a ${c.own}` : ""}${c.hurt ? ", hurt" : ""}${c.booked ? ", booked" : ""}">${card(c)}${c.hurt || c.booked ? `<span class="tags">${c.booked ? card2("yellow") : ""}${c.hurt ? "🤕" : ""}</span>` : ""}${energy(c)}</button>`;
 }
 function desk(m, r) {
-  const p = m.plan, me2 = mine(m.a) ? 0 : 1, foe = m.teams[1 - me2], them = name(me2 ? m.a : m.b), early = since() < 0, off = m.over, boss = p.bosses.find(b => b.id === p.boss), b = boss?.boost || {};
+  const p = m.plan, me2 = mine(m.a) ? 0 : 1, foe = m.teams[1 - me2], them = name(me2 ? m.a : m.b), early = since() < 0, off = m.over, boss = p.boss, b = boss?.boost || {};
   const needs = [b.style && b.style !== p.style && label(STYLES, b.style), b.mind && b.mind !== p.mind && label(MINDS, b.mind), b.f && b.f !== p.f && label(FORMS, b.f)].filter(Boolean);
   const S = v => label(STYLES, v).toLowerCase(), fix = Object.keys(BEATS).find(s => BEATS[s] === foe.style);
   const edge = BEATS[p.style] === foe.style ? `<p class="edge good">Your ${S(p.style)} beats their ${S(foe.style)}.</p>` : BEATS[foe.style] === p.style ? `<p class="edge bad">Their ${S(foe.style)} beats your ${S(p.style)}. Try ${S(fix)}.</p>` : `<p class="edge">You both play ${S(p.style)}. ${label(STYLES, fix)} beats it.</p>`;
   const say = off ? "" : edge, odd = p.line.filter(c => !c.gone && c.own !== "ANY" && c.own !== c.pos).length, sore = p.line.filter(c => c.hurt), short = p.line.filter(c => c.gone).length, ready = r.ready.includes(view.me), left = r.waiting.filter(id => !r.ready.includes(id) && !mine(id)).map(name);
   return `<section class="page desk">
-    <div class="gaffer">${boss ? `<img src="players/${boss.img}.webp" alt="">` : ""}<div><h3>${boss ? esc(boss.name) : "You're in charge"}</h3><p>${boss ? `<b>${esc(boss.tactic)}.</b> ${esc(boss.about)}` : "You didn't win a manager, so there's no bonus."}</p>${boss ? `<span class="chip ${p.suits ? "on" : ""}">${p.suits ? "Bonus on" : `Bonus off. Needs ${needs.join(" and ")}`}</span>` : ""}</div></div>
-    ${early && p.bosses.length > 1 ? `<div class="seg" role="group" aria-label="Manager">${p.bosses.map(x => `<button data-act="plan" data-k="boss" data-v="${x.id}" aria-pressed="${x.id === p.boss}">${esc(x.name)}</button>`).join("")}</div>` : ""}
+    <div class="gaffer">${boss ? `<img src="players/${boss.img}.webp" alt="">` : ""}<div><h3>${boss ? esc(boss.name) : "You're in charge"}</h3><p>${boss ? `<b>${esc(boss.tactic)}.</b> ${about(boss)}` : "No manager, so there's no bonus."}</p>${boss ? `<span class="chip ${p.suits ? "on" : ""}">${p.suits ? "Bonus on" : `Bonus off. Needs ${needs.join(" and ")}`}</span>` : ""}</div></div>
     ${early ? (ready ? `<p class="edge good">You're ready.${left.length ? ` Waiting for ${left.join(" and ")}.` : ""}</p>` : btn("I'm ready", "ready", "wide")) : ""}
     <div class="pickrow"><h4>Approach</h4>${seg("mind", MINDS, p.mind, off)}</div>
     <div class="pickrow"><h4>Style</h4>${seg("style", STYLES, p.style, off)}${say}</div>
     <div class="pickrow"><h4>Formation</h4>${seg("f", FORMS, p.f, off)}</div>
-    <div><h4>On the pitch${p.waiting ? `<span class="chip wait">Changes at the next break in play</span>` : ""}</h4><div class="row5">${p.line.map((c, at) => man({ ...c, at })).join("")}</div>${sore.length && !off ? `<p class="edge bad">${sore.map(c => esc(c.name)).join(" and ")} ${sore.length > 1 ? "are" : "is"} hurt and playing badly. ${p.subs ? "Tap them, then a spare." : "You have no subs left."}</p>` : ""}${short && !off ? `<p class="edge bad">You're down to ${5 - short} players. You can move the gap, but not fill it.</p>` : ""}${p.miss.length ? `<p class="hint">Out of this match: ${p.miss.map(x => `${esc(x.name)} (${x.why === "red" ? "sent off" : "hurt"})`).join(", ")}.</p>` : ""}${odd ? `<p class="hint">${odd === 1 ? "One player is" : `${odd} players are`} out of position and rated lower.</p>` : ""}</div>
-    <div><h4>Bench<small>${early ? "free changes until kick-off" : `${p.subs} ${p.subs === 1 ? "sub" : "subs"} left`}</small></h4><div class="row5">${p.bench.map(c => man(c, true)).join("")}</div><p class="hint">${chosen === null ? "Tap two players to swap them." : "Now tap who to swap with."}</p></div></section>`;
+    <div><h4>On the pitch${p.waiting ? `<span class="chip wait">Changes at the next break in play</span>` : ""}</h4><div class="slots">${p.line.map((c, at) => man({ ...c, at })).join("")}${spares(`Bench${early ? "" : `, ${p.subs} ${p.subs === 1 ? "sub" : "subs"} left`}`, p.bench.map(c => man(c, true)).join(""))}</div><p class="hint">${chosen === null ? `Tap two players to swap them.${early ? " It's free until kick-off." : ""}` : "Now tap who to swap with."}</p>${sore.length && !off ? `<p class="edge bad">${sore.map(c => esc(c.name)).join(" and ")} ${sore.length > 1 ? "are" : "is"} hurt and playing badly. ${p.subs ? "Tap them, then a spare." : "You have no subs left."}</p>` : ""}${short && !off ? `<p class="edge bad">You're down to ${p.line.length - short} players. You can move the gap, but not fill it.</p>` : ""}${p.miss.length ? `<p class="hint">Out of this match: ${p.miss.map(x => `${esc(x.name)} (${x.why === "red" ? "sent off" : "hurt"})`).join(", ")}.</p>` : ""}${odd ? `<p class="hint">${odd === 1 ? "One player is" : `${odd} players are`} out of position and rated lower.</p>` : ""}</div></section>`;
 }
-const lineups = m => `<div class="albums">${[m.a, m.b].map((id, i) => { const p = player(id), x = m.teams[i]; return `<section class="album"><header>${dot(p)}<span>${esc(p.name)}</span></header><div class="slots">${x.line.map(c => (c ? card(c) : `<div class="gapcard">${card2("red")}</div>`)).join("")}</div><p class="bench">${x.boss ? `Manager: ${esc(x.boss.name)} (${esc(x.boss.tactic)})` : "No manager"}</p></section>`; }).join("")}</div>`;
+const lineups = m => `<div class="albums">${[m.a, m.b].map((id, i) => { const p = player(id), x = m.teams[i]; return `<section class="album"><header>${dot(p)}<span>${esc(p.name)}</span></header><div class="slots">${x.line.map(c => (c ? card(c) : `<div class="gapcard">${card2("red")}</div>`)).join("")}${x.boss ? spares("Manager", card(x.boss)) : ""}</div></section>`; }).join("")}</div>`;
 function tapMan(id) {
   const m = onShow(), p = m?.plan; if (!p || m.over) return;
   if (chosen === null || chosen === id) { chosen = chosen === id ? null : id; return put("boss", desk(m, round())); }
@@ -320,10 +358,10 @@ const TROPHY = `<svg viewBox="0 0 120 130" aria-hidden="true"><path d="M30 16H9c
 function done() {
   const c = player(view.champion), won = mine(c.id), final = view.cup.at(-1).matches[0];
   const first = show("done", `<div class="done"><section class="champ" id="champ"></section><div id="squad"></div><div class="stack"><section class="page"><h2>Awards</h2><ul class="list" id="awards"></ul></section><section class="page"><h2>Results</h2><div id="results"></div></section><div id="next"></div></div></div>`);
-  put("champ", `${TROPHY}<div><h2>${won ? "You win the cup!" : `${esc(c.name)} wins the cup!`}</h2><p>Final: ${name(final.a)} ${final.goals[0]}–${final.goals[1]} ${name(final.b)}${final.pens ? ", decided on penalties" : ""}</p></div>`);
+  put("champ", `${TROPHY}<div><h2>${won ? "You win the cup!" : `${esc(c.name)} wins the cup!`}</h2><p>Final: ${name(final.a)} ${final.goals[0]}–${final.goals[1]} ${name(final.b)}${final.pens ? `, ${pensScore(final)} on penalties` : ""}</p></div>`);
   put("squad", album(c, null, true));
   put("awards", view.awards.map(a => `<li>${dot(player(a.player))}<span><b>${a.title}: ${name(a.player)}</b><span>${esc(a.detail)}</span></span></li>`).join(""));
-  put("results", [...view.cup].reverse().map(r => `<div class="res"><h3>${r.name}</h3>${r.matches.map(m => `<p><span>${name(m.a)}</span><b>${m.goals[0]}–${m.goals[1]}</b><span>${name(m.b)}</span>${m.pens ? `<small>${name(m.winner)} won on penalties</small>` : ""}</p>`).join("")}</div>`).join(""));
+  put("results", [...view.cup].reverse().map(r => `<div class="res"><h3>${r.name}</h3>${r.matches.map(m => `<p><span>${name(m.a)}</span><b>${m.goals[0]}–${m.goals[1]}</b><span>${name(m.b)}</span>${m.pens ? `<small>${name(m.winner)} won ${pensOf(m).sort((a, b) => b - a).join("–")} on penalties</small>` : ""}</p>`).join("")}</div>`).join(""));
   put("next", btn("Play again", "again", "wide"));
   if (first) { party = confetti($("champ")); party.rain([COLORS[c.color], "#fff", "#fff8e2", "#a8322b"]); sound.trophy(); $("live").textContent = `${c.name} wins the cup.`; }
 }
@@ -348,10 +386,12 @@ const ON = {
   bot: () => doing("bot"), start: () => doing("start"), again: () => doing("again"),
   remove: b => doing("remove", { id: b.dataset.id }),
   pick: b => choose(b.dataset.v), ready: () => doing("ready"), man: b => tapMan(b.dataset.id),
-  plan: b => { if (b.getAttribute("aria-pressed") !== "true") doing("plan", { [b.dataset.k]: b.dataset.k === "boss" ? Number(b.dataset.v) : b.dataset.v }); },
+  plan: b => { if (b.getAttribute("aria-pressed") !== "true") doing("plan", { [b.dataset.k]: b.dataset.v }); },
   watch: b => { watching = b.dataset.id; cup(); },
 };
-function choose(v) { if (view?.phase === "kick" && !view.kick.mine) doing("pick", { n: view.kick.n, v }); }
+// The penalty you're shooting or saving right now, in the draft or after a match.
+const myKick = () => { const m = view?.phase === "cup" && onShow(), s = m && shootingOut(m) && own(m) && m.shoot; return view?.phase === "kick" && (mine(view.kick.shooter) || mine(view.kick.keeper)) ? view.kick : s && !s.show && now() >= s.at ? s : null; };
+function choose(v) { const k = myKick() || (view?.phase === "kick" ? view.kick : null); if (k && !k.mine) doing("pick", { n: k.n, v }); }
 
 document.addEventListener("click", e => { const b = e.target.closest("[data-act]"); if (b && !b.disabled) ON[b.dataset.act]?.(b); if (!$("sound").hidden && !e.target.closest("#sound") && b?.dataset.act !== "sound" && b?.dataset.act !== "mute") { $("sound").hidden = true; topBar(); } });
 document.addEventListener("input", e => { const v = e.target.dataset.vol; if (v) sound.change({ [v]: Number(e.target.value) }); });
@@ -367,7 +407,7 @@ document.addEventListener("submit", e => {
 });
 document.addEventListener("keydown", e => {
   const v = { ArrowLeft: "left", ArrowUp: "centre", ArrowDown: "centre", ArrowRight: "right" }[e.key];
-  if (!v || e.repeat || e.target.matches("input") || view?.phase !== "kick" || !(mine(view.kick.shooter) || mine(view.kick.keeper))) return;
+  if (!v || e.repeat || e.target.matches("input") || !myKick()) return;
   e.preventDefault(); choose(v);
 });
 addEventListener("hashchange", () => { if (!view) { screen = ""; home(); } });
@@ -380,8 +420,8 @@ setInterval(() => {
   if (view.phase === "reveal") kick();
   const clock = $("clock"), left = Math.max(0, Math.ceil((view.until - now()) / 1000)), open = view.phase === "kick";
   if (!clock) return;
-  clock.firstElementChild.textContent = open ? left : `${view.kick.n}/${view.kick.total}`;
-  clock.lastElementChild.textContent = open ? "seconds" : "penalties";
+  clock.firstElementChild.textContent = open ? left : `${view.kick.at}/${view.kick.of}`;
+  clock.lastElementChild.textContent = open ? "seconds" : view.kick.other ? "managers" : "penalties";
   clock.classList.toggle("low", open && left <= 5);
 }, 100);
 

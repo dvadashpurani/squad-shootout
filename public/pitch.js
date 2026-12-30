@@ -44,6 +44,7 @@ function ground(view) {
 }
 
 const clamp = (n, a, b) => Math.max(a, Math.min(b, n));
+const SIDE = 6; // players on each team
 const JUMPS = new Set(["kick", "corner", "free"]); // the ball is placed for these, not passed
 const PARTY = 2200; // how long a goal is celebrated before everyone walks back, in match time
 const CARD = colour => `<i class="bookcard ${colour}"></i>`;
@@ -51,8 +52,8 @@ const CARD = colour => `<i class="bookcard ${colour}"></i>`;
 // time(): match time now. pace(): how fast it runs. on(what, detail): called at each kick, foul and big moment, for sounds and news.
 export function livePitch(host, { time, pace, on }) {
   let view, P, match = null, T = null, W = 0, names = "", clock = null, last = 0, raf = 0, id = "", fired = 0, stepped = 0, over = false, pens = 0, told = 0, colours = [];
-  const men = Array.from({ length: 10 }, () => ({ x: 50, y: 50, placed: false, out: false, off: false, flat: 0 })), ball = { x: 50, y: 50, z: 0 };
-  host.innerHTML = `<div class="cam"><div class="turf"></div><div class="gafs"></div><div class="men">${each(10, i => `<div class="man" data-i="${i}"><i></i><b></b><span></span><em></em><u></u></div>`)}<div class="shade"></div><div class="football"></div></div></div>`;
+  const men = Array.from({ length: 2 * SIDE }, () => ({ x: 50, y: 50, placed: false, out: false, off: false, flat: 0 })), ball = { x: 50, y: 50, z: 0 };
+  host.innerHTML = `<div class="cam"><div class="turf"></div><div class="gafs"></div><div class="men">${each(2 * SIDE, i => `<div class="man" data-i="${i}"><i></i><b></b><span></span><em></em><u></u></div>`)}<div class="shade"></div><div class="football"></div></div></div>`;
   const turf = host.querySelector(".turf"), els = [...host.querySelectorAll(".man")], shade = host.querySelector(".shade"), round = host.querySelector(".football"), bosses = gaffers(host.querySelector(".gafs")), fx = confetti(host), timers = {};
   const size = () => {
     const tall = host.clientWidth < 560, next = tall ? TALL : WIDE; W = host.clientWidth;
@@ -65,7 +66,7 @@ export function livePitch(host, { time, pace, on }) {
   // A bubble over a player: an emoji, a card or a word.
   function pop(n, html, ms = 1700) { const el = els[n].lastElementChild; clearTimeout(men[n].bubble); el.innerHTML = html; el.classList.remove("up"); void el.offsetWidth; el.classList.add("up"); men[n].bubble = setTimeout(() => el.classList.remove("up"), ms); }
   function moment(e) {
-    const n = e.side * 5 + e.p, foe = 1 - e.side, ms = 1200 + 1400 / pace();
+    const n = e.side * SIDE + e.p, foe = 1 - e.side, ms = 1200 + 1400 / pace();
     if (e.type === "goal") {
       const goals = [0, 1].map(s => match.events.slice(0, fired).filter(x => x.type === "goal" && x.side === s).length), end = e.side ? 0 : 1, [gx, gy] = P(end * 100, 50);
       pop(n, ["🎉", "🤩", "🥳", "😎"][fired % 4], ms); flash("roar", ms + 600); if (!calm.matches) { host.style.setProperty("--ox", end ? "88%" : "12%"); flash("zoom", ms); }
@@ -73,7 +74,7 @@ export function livePitch(host, { time, pace, on }) {
       fx.burst(gx / 1000, gy / view.h, [colours[e.side], colours[e.side], "#fff", "#f5c64f"], "⚽");
       bosses.react("goal", e.side, ms, goals[e.side] - goals[foe]);
     } else {
-      if (e.type === "save") { pop(foe * 5, "🧤"); pop(n, "😫"); flash("gasp", 900); }
+      if (e.type === "save") { pop(foe * SIDE, "🧤"); pop(n, "😫"); flash("gasp", 900); }
       if (e.type === "miss") { pop(n, "😱"); flash("gasp", 900); }
       if (e.type === "yellow") pop(n, CARD("yellow"), ms);
       if (e.type === "red") { pop(n, CARD("red"), ms + 500); men[n].off = true; flash("gasp", 900); }
@@ -83,8 +84,8 @@ export function livePitch(host, { time, pace, on }) {
     on(e.type, e);
   }
   function kicked(s) {
-    if (s.k === "foul") { const n = s.s * 5 + s.p; if (!men[n].flat || men[n].flat < s.t) men[n].flat = s.t + 1000; pop(s.by === undefined ? n : (1 - s.s) * 5 + s.by, `<b>${s.by === undefined ? "Ouch" : "Foul"}</b>`, 1100); }
-    if (s.k === "corner") pop(s.s * 5 + s.p, "<b>Corner</b>", 1100);
+    if (s.k === "foul") { const n = s.s * SIDE + s.p; if (!men[n].flat || men[n].flat < s.t) men[n].flat = s.t + 1000; pop(s.by === undefined ? n : (1 - s.s) * SIDE + s.by, `<b>${s.by === undefined ? "Ouch" : "Foul"}</b>`, 1100); }
+    if (s.k === "corner") pop(s.s * SIDE + s.p, "<b>Corner</b>", 1100);
     on(s.k === "goal" || s.k === "save" || s.k === "miss" ? "shot" : s.k, s);
   }
 
@@ -123,25 +124,25 @@ export function livePitch(host, { time, pace, on }) {
         ball.z = Math.sin(Math.PI * k) * (shot ? 1.2 : far > 24 ? Math.min(7, far / 6) : 0);
         ball.x = cur.x + (nxt.x - cur.x) * k; ball.y = cur.y + (nxt.y - cur.y) * k;
       } else { ball.x = cur.x; ball.y = cur.y; ball.z = 0; }
-      if (k === 0 && cur.k !== "goal" && cur.k !== "miss" && !foul) holder = cur.s * 5 + cur.p;
-      if (nxt && nxt.k !== "goal" && nxt.k !== "miss") runner = nxt.s * 5 + nxt.p;
+      if (k === 0 && cur.k !== "goal" && cur.k !== "miss" && !foul) holder = cur.s * SIDE + cur.p;
+      if (nxt && nxt.k !== "goal" && nxt.k !== "miss") runner = nxt.s * SIDE + nxt.p;
     }
     if (stamp - told > 200) { told = stamp; on("danger", rest ? 0 : party ? 1 : clamp((Math.abs(ball.x - 50) - 20) / 26, 0, 1)); }
 
     // The players
-    const has = cur ? cur.s : -1, foes = has < 0 || rest || party || foul ? [] : [1, 2, 3, 4].map(p => (1 - has) * 5 + p).filter(n => !men[n].out && !men[n].off);
+    const has = cur ? cur.s : -1, foes = has < 0 || rest || party || foul ? [] : [...Array(SIDE - 1).keys()].map(p => (1 - has) * SIDE + p + 1).filter(n => !men[n].out && !men[n].off);
     let chaser = foes.reduce((a, b) => (a < 0 || Math.hypot(men[b].x - ball.x, men[b].y - ball.y) < Math.hypot(men[a].x - ball.x, men[a].y - ball.y) ? b : a), -1);
-    if (nxt?.k === "foul" && nxt.by !== undefined) chaser = (1 - nxt.s) * 5 + nxt.by; // the one about to foul comes in
+    if (nxt?.k === "foul" && nxt.by !== undefined) chaser = (1 - nxt.s) * SIDE + nxt.by; // the one about to foul comes in
     men.forEach((m, n) => {
       if (m.out) return;
-      const side = n < 5 ? 0 : 1, p = n % 5, el = els[n], glide = ms => 1 - Math.exp(-go / ms); let [x, y] = spot(side, p, t, has === side, rest), pull = glide(480);
+      const side = n < SIDE ? 0 : 1, p = n % SIDE, el = els[n], glide = ms => 1 - Math.exp(-go / ms); let [x, y] = spot(side, p, t, has === side, rest), pull = glide(480);
       if (n === chaser) { x = ball.x + (side ? 3.4 : -3.4); y = ball.y + (y > ball.y ? 2.5 : -2.5); pull = glide(nxt?.k === "foul" ? 220 : 380); }
       if (nxt?.k === "goal" && side !== nxt.s && !p && nxt.t - t < 420) { x = side ? 97.5 : 2.5; y = 50 + (nxt.y - 50) * 0.7 + (nxt.y > 50 ? -3 : 3); pull = glide(160); }
       if (party) { // the scorer runs to the corner, the others follow, and the other team stands and watches
         const star = p === cur.p, lead = cur.s ? 9 : 91, way = cur.s ? 1 : -1;
         if (side === cur.s && p) { x = star ? lead : lead + way * (5 + p * 2.2); y = star ? 15 : 13 + (p % 3) * 6; pull = glide(star ? 420 : 560); } else { x = m.x; y = m.y; }
       }
-      if (foul && n === cur.s * 5 + cur.p && t < m.flat + 200) { x = cur.x; y = cur.y; pull = glide(90); }
+      if (foul && n === cur.s * SIDE + cur.p && t < m.flat + 200) { x = cur.x; y = cur.y; pull = glide(90); }
       else if (n === holder) { x = cur.x; y = cur.y; pull = glide(60); }
       else if (n === runner && nxt && nxt.t - t < 1100) { x = nxt.x; y = nxt.y; pull = Math.min(1, go / Math.max(go, nxt.t - t)); }
       if (m.off) { const dx = 50 - m.x, dy = -7 - m.y, far = Math.hypot(dx, dy) || 1, by = Math.min(far, go * 0.03); x = m.x + dx / far * by; y = m.y + dy / far * by; pull = 1; } // sent off: the long walk
@@ -152,7 +153,7 @@ export function livePitch(host, { time, pace, on }) {
       el.style.opacity = m.off ? clamp((m.y + 6) / 16, 0, 1).toFixed(2) : "";
       el.classList.toggle("has", n === holder); el.classList.toggle("joy", (party && side === cur.s) || (over && !pause && side === over - 1)); el.classList.toggle("glum", (party || m.off) && !(party && side === cur.s)); el.classList.toggle("flat", m.flat > 0 && t < m.flat && !m.off);
     });
-    const kept = holder >= 0 ? (holder < 5 ? 1.7 : -1.7) : foul ? (cur.s ? -3 : 3) : 0, [bx, by, k] = P(ball.x + kept, ball.y + (holder >= 0 || foul ? 1.4 : 0)), s = W / 1000;
+    const kept = holder >= 0 ? (holder < SIDE ? 1.7 : -1.7) : foul ? (cur.s ? -3 : 3) : 0, [bx, by, k] = P(ball.x + kept, ball.y + (holder >= 0 || foul ? 1.4 : 0)), s = W / 1000;
     round.style.transform = `translate(${(bx * s).toFixed(1)}px,${((by - ball.z * 9) * s).toFixed(1)}px) scale(${k.toFixed(3)}) rotate(${(ball.x * 22).toFixed(0)}deg)`; round.style.zIndex = Math.round(ball.y) + 22;
     shade.style.transform = `translate(${(bx * s).toFixed(1)}px,${(by * s).toFixed(1)}px) scale(${k.toFixed(3)})`;
   }
@@ -165,7 +166,7 @@ export function livePitch(host, { time, pace, on }) {
       const fresh = id !== key, ids = new Set(match && !fresh ? match.teams.flatMap(x => x.line.map(c => c?.id)) : []);
       if (fresh) { id = key; clock = null; fired = -1; over = winner >= 0 ? winner + 1 : 0; pens = m.pens?.length || 0; men.forEach(x => { x.placed = x.off = false; x.flat = 0; }); }
       match = m; T = times; colours = tints;
-      m.teams.forEach((x, i) => { bosses.set(i, x.boss, tints[i]); x.line.forEach((c, p) => { const n = i * 5 + p; men[n].out = !c; els[n].hidden = !c; els[n].classList.toggle("booked", !!c?.booked); els[n].classList.toggle("sore", !!c?.hurt); if (!c) men[n].off = men[n].placed = false; }); });
+      m.teams.forEach((x, i) => { bosses.set(i, x.boss, tints[i]); x.line.forEach((c, p) => { const n = i * SIDE + p; men[n].out = !c; els[n].hidden = !c; els[n].classList.toggle("booked", !!c?.booked); els[n].classList.toggle("sore", !!c?.hurt); if (!c) men[n].off = men[n].placed = false; }); });
       const now = [key, tints, ...m.teams.flatMap(x => x.line.map(c => c?.id))].join("|");
       if (now !== names) {
         names = now;

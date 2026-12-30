@@ -8,10 +8,11 @@ import crypto from "node:crypto";
 import { CARDS } from "./cards.mjs";
 import * as R from "./rules.mjs";
 import * as M from "./match.mjs";
+import * as S from "./shootout.mjs";
 
 const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 export const MAX_PLAYERS = 8;
-export const TIME = { room: 24 * 3600e3, pick: 15000, away: 5000, lateCalls: 5000, reveal: 5600, squads: 9000, prep: 20000, half: 40000, break: 10000, lead: 2400, penKick: 900, fullTime: 6000 };
+export const TIME = { room: 24 * 3600e3, pick: 15000, away: 5000, lateCalls: 5000, reveal: 5600, squads: 9000, prep: 20000, half: 40000, break: 10000, lead: 2400, penKick: 900, penWalk: 3500, penPick: 10000, penShow: 3000, fullTime: 6000 };
 export const SPEEDS = [1, 2, 3];
 export const EMOTES = ["👏", "🔥", "😂", "😱", "😭", "😡"];
 const EMOTE = { gap: 700, keep: 4000 }; // ms between one player's emojis, and how long each is sent out for
@@ -25,13 +26,15 @@ const safeEq = (a, b) => { const x = Buffer.from(String(a)), y = Buffer.from(Str
 const text = v => (typeof v === "string" ? v : "");
 // No markup, no invisible or direction-changing characters, no piles of accents, and at most 16 letters or emojis.
 const cleanName = s => [...text(s).normalize("NFC").replace(/\s+/g, " ").replace(/[\p{C}\u115f\u1160\u2800\u3164\uffa0<>]/gu, "").replace(/(\p{M}{2})\p{M}+/gu, "$1").trim()].slice(0, 16).join("").trim();
+// Where a room is stored. The 6 keeps this version away from rooms saved by the older five-a-side one, which it can't read.
+export const roomKey = code => `room6/${code}`;
 const secureRng = () => crypto.randomInt(2 ** 32) / 2 ** 32;
 
 /* ---------- Room state ---------- */
 const byId = (room, id) => room.players.find(p => p.id === id);
 const isAuto = p => p.bot || p.left;
 const kickNow = room => room.kicks[room.k];
-const squadOf = (room, id) => R.squad(room.kicks.filter(k => k.winner === id).map(k => k.card), byId(room, id).calls);
+const squadOf = (room, id) => R.squad(R.cardsOf(room.kicks, id), byId(room, id).calls);
 
 function newPlayer(room, name, extra = {}) {
   const taken = new Set(room.players.map(p => p.name.toLowerCase()));
@@ -75,7 +78,7 @@ function startCupRound(room, line, now, rng) {
   // Anyone sent off or hurt in the last round sits this one out.
   const team = id => {
     const p = byId(room, id), m = last.find(m => m.a === id || m.b === id);
-    return M.newTeam(room.kicks.filter(k => k.winner === id).map(k => k.card), p.calls, { plan: p.plan, auto: isAuto(p), rng, miss: m ? M.missing(m.teams[m.a === id ? 0 : 1]) : [] });
+    return M.newTeam(R.cardsOf(room.kicks, id), p.calls, { plan: p.plan, auto: isAuto(p), rng, miss: m ? M.missing(m.teams[m.a === id ? 0 : 1]) : [] });
   };
   for (let i = 0; i < line.length; i += 2) {
     const [a, b] = [line[i], line[i + 1]];
@@ -90,14 +93,20 @@ const elapsed = (r, now) => (now < r.clock.at ? now - r.clock.at : r.clock.t + (
 const whenIs = (r, t) => r.clock.at + (t - r.clock.t) / r.clock.speed;
 const lead = room => TIME.lead * room.speed;
 function setClock(room, clock) {
-  const r = room.cup.at(-1), ends = r.matches.map(m => m.endsAt ?? M.fullTime(TIME));
-  r.clock = { ...clock, speed: room.speed }; room.until = whenIs(r, Math.max(...ends)) + TIME.fullTime;
+  const r = room.cup.at(-1), ends = r.matches.map(m => m.endsAt ?? M.fullTime(TIME)), open = r.matches.some(m => m.shoot && m.endsAt === null);
+  r.clock = { ...clock, speed: room.speed }; room.until = open ? 0 : whenIs(r, Math.max(...ends)) + TIME.fullTime; // nobody knows when a shootout will end
 }
 function setKickOff(room, at) { room.cup.at(-1).startsAt = room.startsAt = at; setClock(room, { at, t: 0 }); }
 const managers = room => room.cup.at(-1).matches.flatMap(m => [m.a, m.b]).filter(id => !isAuto(byId(room, id)));
 function playOn(room, now, rng) {
   const r = room.cup.at(-1); let changed = false;
-  for (const m of r.matches) if (M.advance(m, elapsed(r, now) + lead(room), TIME, rng, [m.a, m.b].map(id => isAuto(byId(room, id))))) changed = true;
+  for (const m of r.matches) {
+    const who = [m.a, m.b].map(id => { const p = byId(room, id); return { auto: isAuto(p), asleep: !isAuto(p) && p.missed >= 2, missed: () => { p.missed++; } }; });
+    if (M.advance(m, elapsed(r, now) + lead(room), TIME, rng, who.map(w => w.auto), who.some(w => !w.auto))) changed = true;
+    if (!m.level || m.winner !== null) continue;
+    if (m.shoot) { if (S.play(m, now, TIME, rng, who)) changed = true; if (m.winner !== null) { m.endsAt = elapsed(r, now); setClock(room, r.clock); } }
+    else if (elapsed(r, now) >= M.fullTime(TIME)) { S.begin(m, now, TIME, rng, who); setClock(room, r.clock); changed = true; }
+  }
   if (r.matches.every(m => m.endsAt !== null)) {
     if (changed) setClock(room, r.clock);
     if (now >= room.until) { nextCupRound(room, now, rng); return true; }
@@ -139,7 +148,7 @@ function cupView(room, me, now) {
       name: r.name, byes: r.byes.map(b => b.id), ...(current && { startsAt: r.startsAt, clock: r.clock, ready: r.ready, waiting: managers(room), half: TIME.half, break: TIME.break }),
       matches: r.matches.map(m => {
         const v = M.matchView(m, t, TIME, { lead: lead(room), mine: [m.a, m.b].indexOf(me.id), brief: !current });
-        return { ...v, a: m.a, b: m.b, winner: v.over ? (v.winner === 0 ? m.a : m.b) : null };
+        return { ...v, ...(current && m.shoot && { shoot: S.shootView(m, [m.a, m.b].indexOf(me.id)) }), a: m.a, b: m.b, winner: v.over ? (v.winner === 0 ? m.a : m.b) : null };
       }),
     };
   });
@@ -171,9 +180,11 @@ function view(room, me, now) {
     })),
   };
   if (room.phase === "kick" || room.phase === "reveal") {
-    const kick = kickNow(room), shown = room.phase === "reveal";
+    const kick = kickNow(room), shown = room.phase === "reveal", boss = kick.other !== undefined, group = room.kicks.filter(k => (k.other !== undefined) === boss);
     v.kick = {
-      n: room.k + 1, total: room.kicks.length, card: CARDS[kick.card], shooter: kick.shooter, keeper: kick.keeper,
+      n: room.k + 1, at: group.indexOf(kick) + 1, of: group.length, // n names the kick; at and of count stars and managers apart
+      card: CARDS[kick.card], other: boss ? CARDS[kick.other] : null, spare: shown && kick.spare ? { id: kick.spare.id, name: CARDS[kick.spare.card].name } : null,
+      shooter: kick.shooter, keeper: kick.keeper,
       mine: room.picks[me.id] || null, ready: Object.keys(room.picks), // who has chosen, never what
       result: shown ? { shot: kick.shot, dive: kick.dive, goal: kick.goal, winner: kick.winner, calls: Object.fromEntries(Object.entries(room.picks).filter(([id]) => id !== kick.shooter && id !== kick.keeper)) } : null,
     };
@@ -210,6 +221,11 @@ const ACTIONS = {
     startKick(room, 0, now, rng);
   },
   pick(room, me, body, now) {
+    if (room.phase === "cup") { // a penalty after a level match
+      const m = room.cup.at(-1).matches.find(m => m.shoot && (m.a === me.id || m.b === me.id)), error = m ? S.choose(m, m.a === me.id ? 0 : 1, Number(body.n), body.v, now) : [409, "You don't have a penalty to take."];
+      if (error) fail(...error);
+      me.missed = 0; return;
+    }
     const kick = kickNow(room);
     if (room.phase !== "kick" || Number(body.n) !== room.k + 1) fail(409, "Too late, that kick is over.");
     if (!room.order.includes(me.id)) fail(403, "You're in from the next game.");
@@ -222,7 +238,7 @@ const ACTIONS = {
   plan(room, me, body, now) {
     const m = room.phase === "cup" && room.cup.at(-1).matches.find(m => m.a === me.id || m.b === me.id);
     if (!m) fail(409, "You don't have a match right now.");
-    if (m.endsAt !== null) fail(409, "The match is over.");
+    if (m.endsAt !== null || m.level) fail(409, "The match is over.");
     const side = m.a === me.id ? 0 : 1, error = M.change(m, side, body, elapsed(room.cup.at(-1), now));
     if (error) fail(400, error);
     me.plan = m.teams[side].plan; // kept for the next round
@@ -288,7 +304,7 @@ async function route(method, path, body, store, now, rng) {
       const room = { code, created: now(), phase: "lobby", game: 0, speed: 1, players: [], order: [], kicks: [], cup: [], startsAt: 0, until: 0 };
       const { p, token } = joinAs(room);
       room.host = p.id;
-      if (await store.swap(`room/${code}`, null, JSON.stringify(room))) return { id: p.id, token, view: view(room, p, now()) };
+      if (await store.swap(roomKey(code), null, JSON.stringify(room))) return { id: p.id, token, view: view(room, p, now()) };
     }
     fail(503, "Couldn't make a room. Try again.");
   }
@@ -296,7 +312,7 @@ async function route(method, path, body, store, now, rng) {
   const code = id.toUpperCase();
   if (!/^[A-Z2-9]{5}$/.test(code)) fail(404, "Room codes are 5 letters or numbers.");
   for (let i = 0; i < 25; i++) {
-    const old = await store.read(`room/${code}`), room = old && JSON.parse(old), t = now(), open = room && t - room.created <= TIME.room;
+    const old = await store.read(roomKey(code)), room = old && JSON.parse(old), t = now(), open = room && t - room.created <= TIME.room;
     let me, token;
     if (action === "join") {
       if (!open) fail(404, "No room with that code. Check it with your host.");
@@ -312,7 +328,7 @@ async function route(method, path, body, store, now, rng) {
     }
     tick(room, t, rng);
     const next = JSON.stringify(room); // saved only if something changed
-    if (next === old || await store.swap(`room/${code}`, old, next)) return { ...(token && { id: me.id, token }), view: view(room, me, t) };
+    if (next === old || await store.swap(roomKey(code), old, next)) return { ...(token && { id: me.id, token }), view: view(room, me, t) };
     await new Promise(r => setTimeout(r, 5 + Math.random() * 30)); // someone else changed the room first: redo it on the fresh copy
   }
   fail(503, "The room is busy. Try again.");

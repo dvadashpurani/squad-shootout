@@ -13,7 +13,7 @@ const ROWS = [
   ["MICHELS", "Rinus Michels", "NED", "Total football", "Anyone can play anywhere, with hardly any loss.", { att: 6, def: 6, flexible: 0.25 }],
   ["WENGER", "Arsène Wenger", "FRA", "Beautiful football", "Quick passing and lots of goals.", { style: "possession", att: 9, def: 1, mid: 2 }],
   ["BIELSA", "Marcelo Bielsa", "ARG", "Non-stop press", "Everyone runs, all the time. Legs go quickly.", { style: "press", att: 7, def: 3, mid: 5, tire: 1.2 }],
-  ["WIEGMAN", "Sarina Wiegman", "NED", "Super subs", "One extra sub, and players who come on play above themselves.", { att: 5, def: 5, supersub: 14 }],
-  ["CONTE", "Antonio Conte", "ITA", "Wing-back runs", "Two at the back in a 2-1-1, and both join the attack.", { f: "2-1-1", att: 8, def: 1, mid: 3 }],
+  ["WIEGMAN", "Sarina Wiegman", "NED", "Super subs", "Players who come on play far above themselves.", { att: 5, def: 5, supersub: 14 }],
+  ["CONTE", "Antonio Conte", "ITA", "Wing-back runs", "Three at the back in a 3-1-1, and the wide two join the attack.", { f: "3-1-1", att: 8, def: 1, mid: 3 }],
 ];
 export const MANAGERS = ROWS.map(([shirt, name, nat, tactic, about, boost]) => ({ shirt, name, nat, tactic, about, boost }));

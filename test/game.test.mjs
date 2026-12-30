@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { CARDS } from "../server/cards.mjs";
 import * as R from "../server/rules.mjs";
 import * as M from "../server/match.mjs";
-import { handle, TIME, EMOTES } from "../server/rooms.mjs";
+import { handle, roomKey, TIME, EMOTES } from "../server/rooms.mjs";
 import { memoryStore } from "../tools/memory-store.mjs";
-import { seeded, T, STAR5, DEEP, PLAIN, team } from "./helpers.mjs";
+import { seeded, T, STAR6, DEEP, PLAIN, team } from "./helpers.mjs";
 
 // A pretend site: its own clock and luck, so whole games run in milliseconds.
 function site(seed = 1) {
@@ -27,13 +27,18 @@ const dirs = R.DIRS;
 
 test("cards: unique, enough in every position for the biggest game", () => {
   assert.equal(new Set(CARDS.map(c => c.name)).size, CARDS.length);
-  for (const [pos, need] of [["GK", 8], ["DEF", 8], ["MID", 8], ["FWD", 10], ["MGR", 8]]) assert.ok(CARDS.filter(c => c.pos === pos).length >= need, pos);
+  for (const [pos, need] of [["GK", 8], ["DEF", 10], ["MID", 9], ["FWD", 16], ["MGR", 8]]) assert.ok(CARDS.filter(c => c.pos === pos).length >= need, pos);
 });
 
 test("draft: equal kicks, no repeats, similar cards in a round, for 2 to 8 players", () => {
   for (let n = 2; n <= 8; n++) for (let s = 0; s < 200; s++) {
-    const order = Array.from({ length: n }, (_, i) => "p" + i), kicks = R.buildKicks(order, seeded(s * 10 + n));
-    assert.equal(new Set(kicks.map(k => k.card)).size, kicks.length);
+    const order = Array.from({ length: n }, (_, i) => "p" + i), all = R.buildKicks(order, seeded(s * 10 + n)), kicks = all.filter(k => k.other === undefined), last = all.slice(kicks.length);
+    assert.equal(kicks.length, { 2: 16, 3: 24, 4: 24, 5: 30, 6: 30, 7: 35, 8: 40 }[n]); assert.ok(kicks.every(k => CARDS[k.card].pos !== "MGR"));
+    if (n <= 3) for (const pos of ["GK", "DEF", "MID", "FWD"]) assert.equal(kicks.filter(k => CARDS[k.card].pos === pos).length, 2 * n, "two rounds of each position"); else assert.equal(kicks.filter(k => CARDS[k.card].pos === "GK").length, n);
+    // The managers: two to a penalty, and everyone is in exactly one of them or is given one.
+    const bosses = last.flatMap(k => [k.card, k.other, ...(k.spare ? [k.spare.card] : [])]); assert.equal(last.length, Math.floor(n / 2)); assert.ok(bosses.every(id => CARDS[id].pos === "MGR"));
+    assert.deepEqual(last.flatMap(k => [k.shooter, k.keeper, ...(k.spare ? [k.spare.id] : [])]).sort(), [...order].sort());
+    assert.equal(new Set([...kicks.map(k => k.card), ...bosses]).size, kicks.length + n);
     const rounds = Object.values(Object.groupBy ? Object.groupBy(kicks, k => k.round) : kicks.reduce((o, k) => ((o[k.round] ??= []).push(k), o), {}));
     for (const r of rounds) {
       assert.equal(new Set(r.map(k => k.shooter)).size, n); assert.equal(new Set(r.map(k => k.keeper)).size, n);
@@ -43,11 +48,16 @@ test("draft: equal kicks, no repeats, similar cards in a round, for 2 to 8 playe
   }
 });
 
-test("squad: best players start, extras are benched, gaps go to the academy", () => {
+test("squad: six start, two on the bench, gaps go to the academy", () => {
   const f = CARDS.filter(c => c.pos === "FWD"), sq = R.squad([f[5].id, f[0].id, f[9].id], 4);
-  assert.deepEqual(sq.slots.slice(3).map(c => c.id), [f[0].id, f[5].id]);
-  assert.deepEqual(sq.bench.map(c => c.id), [f[9].id]);
+  assert.deepEqual(sq.slots.map(c => c.pos), ["GK", "DEF", "DEF", "MID", "FWD", "FWD"]);
+  assert.deepEqual(sq.slots.slice(4).map(c => c.id), [f[0].id, f[5].id]);
+  assert.equal(sq.bench.length, 2); assert.equal(sq.bench[0].id, f[9].id); assert.ok(sq.bench[1].academy); assert.deepEqual(sq.out, []); assert.equal(sq.manager, null);
   assert.equal(sq.slots[0].rating, 63);
+  // More than eight stars: the bench is still two, a spare keeper is the last choice, and whoever is left out steps in when someone can't play.
+  const g = CARDS.filter(c => c.pos === "GK"), many = [...DEEP, g[0].id, f[17].id], big = R.squad(many), ids = big.out.map(c => c.id); assert.equal(big.bench.length, 2); assert.equal(big.slots[0].id, g[0].id); assert.equal(ids.length, 2); assert.ok(ids.includes(DEEP[0]));
+  const t = M.newTeam(many, 0, { rng: seeded(1) }), less = M.newTeam(many, 0, { rng: seeded(1), miss: [{ id: big.bench[0].id, why: "red" }] }); assert.equal(t.ids.length, 8); assert.ok(!t.ids.some(id => ids.includes(id)));
+  assert.equal(less.ids.length, 8); assert.ok(less.ids.some(id => ids.includes(id))); assert.ok(less.ids.every(id => typeof id === "number"));
   assert.equal(R.academyRating(99), 75);
 });
 
@@ -63,14 +73,14 @@ test("bracket: every size gives a full knockout with byes for the best squads", 
 test("a match on the pitch: the ball moves in order, stays on the pitch, and goals match the score", () => {
   const rng = seeded(11);
   for (let i = 0; i < 150; i++) {
-    const m = M.newMatch(M.newTeam(DEEP, 0, { auto: true, rng }), M.newTeam(STAR5, 2, { auto: true, rng }), rng), steps = [];
+    const m = M.newMatch(M.newTeam(DEEP, 0, { auto: true, rng }), M.newTeam(STAR6, 2, { auto: true, rng }), rng), steps = [];
     for (let t = 0; m.endsAt === null; t += 700) { M.advance(m, t, T, rng, [true, true]); for (const s of m.steps) if (!steps.length || s.t > steps.at(-1).t) steps.push(s); }
     for (const [j, s] of steps.entries()) {
-      assert.ok(s.x >= -2 && s.x <= 102 && s.y >= 0 && s.y <= 100, JSON.stringify(s)); assert.ok(s.p >= 0 && s.p < 5);
+      assert.ok(s.x >= -2 && s.x <= 102 && s.y >= 0 && s.y <= 100, JSON.stringify(s)); assert.ok(s.p >= 0 && s.p < 6);
       if (j) { const gap = s.t - steps[j - 1].t; assert.ok(gap > 0 && gap < T.break + 6000, `gap ${gap}`); }
       assert.ok(s.t <= T.half || s.t >= T.half + T.break, "nothing happens at half-time"); assert.ok(s.t <= M.fullTime(T));
     }
-    for (const side of [0, 1]) { assert.equal(steps.filter(s => s.k === "goal" && s.s === side).length, m.goals[side]); assert.equal(m.events.filter(e => e.type === "goal" && e.side === side).length, m.goals[side]); assert.ok(m.teams[side].used.length <= 4); const on = m.teams[side].live.line.filter(id => id !== null); assert.equal(new Set(on).size, 5 - m.teams[side].sent.length); assert.ok(m.teams[side].live.line[0] !== null, "always a keeper"); }
+    for (const side of [0, 1]) { assert.equal(steps.filter(s => s.k === "goal" && s.s === side).length, m.goals[side]); assert.equal(m.events.filter(e => e.type === "goal" && e.side === side).length, m.goals[side]); assert.ok(m.teams[side].used.length <= 2); const on = m.teams[side].live.line.filter(id => id !== null); assert.equal(new Set(on).size, 6 - m.teams[side].sent.length); assert.ok(m.teams[side].live.line[0] !== null, "always a keeper"); }
   }
 });
 
@@ -86,16 +96,19 @@ test("full games with 2 to 8 players finish, and every card goes to the right pl
         assert.equal(v.phase, "reveal", "resolves as soon as everyone has chosen");
         const goal = choice[k.shooter] !== choice[k.keeper], w = goal ? k.shooter : k.keeper;
         assert.equal(v.kick.result.winner, w); (expect[w] ??= []).push(k.card.id); kicks++;
+        if (k.other) { const l = w === k.shooter ? k.keeper : k.shooter; (expect[l] ??= []).push(k.other.id); assert.equal(v.players.find(p => p.id === l).squad.manager.id, k.other.id, "the other player gets the other manager"); }
+        if (v.kick.spare) (expect[v.kick.spare.id] ??= []).push(v.players.find(p => p.id === v.kick.spare.id).squad.manager.id);
         s.t += TIME.reveal;
       } else s.t += 1000;
       v = await s.act(ps[kicks % n], "sync");
       if (++finals > 5000) assert.fail("never finished");
     }
-    for (const p of v.players) { const got = [...p.squad.slots.filter(c => !c.academy), ...p.squad.bench, ...p.squad.managers].map(c => c.id).sort(); assert.deepEqual(got, (expect[p.id] || []).sort()); }
+    for (const p of v.players) { assert.equal(p.squad.slots.length, 6); assert.equal(p.squad.bench.length, 2); assert.equal(p.squad.manager.pos, "MGR", "nobody goes without a manager");
+      const got = [...[...p.squad.slots, ...p.squad.bench].filter(c => !c.academy), ...p.squad.out, p.squad.manager].map(c => c.id).sort(); assert.deepEqual(got, (expect[p.id] || []).sort()); }
     assert.equal(v.cup.at(-1).name, "Final"); assert.equal(v.cup.at(-1).matches[0].winner, v.champion);
     assert.equal(v.cup.reduce((a, r) => a + r.matches.length, 0), n - 1);
     v = await s.act(ps[1], "again"); assert.equal(v.phase, "lobby");
-    v = await s.act(ps[0], "start"); assert.equal(v.phase, "kick"); assert.ok(v.players.every(p => p.squad.bench.length === 0 && p.squad.slots.every(c => c.academy)));
+    v = await s.act(ps[0], "start"); assert.equal(v.phase, "kick"); assert.ok(v.players.every(p => p.squad.manager === null && [...p.squad.slots, ...p.squad.bench].every(c => c.academy)));
   }
 });
 
@@ -114,7 +127,7 @@ test("secrets: nobody sees a choice early, and future match goals stay hidden", 
     for (const m of r.matches) {
       assert.ok([...m.events, ...m.steps].every(e => e.t <= t + TIME.lead)); if (!m.over) assert.equal(m.winner, null);
       assert.equal(!!m.plan, m.a === other.me || m.b === other.me); assert.ok(!JSON.stringify(m.teams).includes("energy"));
-      const raw = JSON.parse(await s.store.read(`room/${other.code}`)).cup.at(-1).matches.find(x => x.a === m.a); assert.ok(raw.gen <= t + TIME.lead + TIME.break + 9000, "the future isn't decided yet");
+      const raw = JSON.parse(await s.store.read(roomKey(other.code))).cup.at(-1).matches.find(x => x.a === m.a); assert.ok(raw.gen <= t + TIME.lead + TIME.break + 9000, "the future isn't decided yet");
     }
     s.t += 500; v = await s.act(other, "sync");
   }
@@ -129,22 +142,21 @@ test("managing: changes are free before kick-off, then count from the next break
     s.t += 1000; v = await s.act(a, "sync");
   }
   const my = v => v.cup.at(-1).matches[0];
-  assert.equal(my(v).plan.bosses.length, 2); assert.equal(my(v).clock, 0);
-  assert.equal((await s.try(b, "plan", { boss: my(v).plan.bosses[0].id })).status, 400, "can't take someone else's manager");
-  for (const bad of [{ f: "9-0-1" }, { f: "constructor" }, { style: "__proto__" }, { mind: "x" }, { line: [1, 2, 3] }, { line: ["k0", "k0", "k1", "k0", "k1"] }, { line: "abcde" }]) assert.equal((await s.try(a, "plan", bad)).status, 400, JSON.stringify(bad));
-  v = await s.act(a, "plan", { boss: my(v).plan.bosses[1].id }); assert.equal(my(v).plan.boss, my(v).plan.bosses[1].id);
-  v = await s.act(a, "plan", { f: "2-1-1", mind: "attack", style: "press" }); assert.equal(my(v).plan.waiting, false);
-  assert.deepEqual(my(v).plan.line.map(c => c.pos), ["GK", "DEF", "DEF", "MID", "FWD"]); assert.ok(my(v).plan.line.every(c => c.own === c.pos), "the best player for each position");
+  const boss = my(v).plan.boss; assert.equal(my(v).clock, 0); assert.equal(boss.pos, "MGR"); assert.equal(my(v).plan.bench.length, 2);
+  const theirs = my(await s.act(b, "sync")).plan; assert.equal(theirs.boss.pos, "MGR", "losing every penalty still brings a manager"); assert.notEqual(theirs.boss.id, boss.id);
+  await s.act(a, "plan", { boss: theirs.boss.id }); assert.equal(my(await s.act(a, "sync")).plan.boss.id, boss.id, "can't take someone else's manager");
+  for (const bad of [{ f: "9-0-1" }, { f: "constructor" }, { style: "__proto__" }, { mind: "x" }, { line: [1, 2, 3] }, { line: ["k0", "k0", "k1", "k0", "k1", "k1"] }, { line: [1, 2, 3, 4, 5] }, { line: "abcde" }]) assert.equal((await s.try(a, "plan", bad)).status, 400, JSON.stringify(bad));
+  v = await s.act(a, "plan", { f: "2-1-2", mind: "attack", style: "press" }); assert.equal(my(v).plan.waiting, false);
+  assert.deepEqual(my(v).plan.line.map(c => c.pos), ["GK", "DEF", "DEF", "MID", "FWD", "FWD"]); assert.ok(my(v).plan.line.every(c => c.own === c.pos), "the best player for each position");
   // Everyone ready: kick-off comes early.
   await s.act(a, "ready"); const slow = v.cup.at(-1).startsAt; v = await s.act(b, "ready"); assert.ok(v.cup.at(-1).startsAt < slow);
-  s.t = v.cup.at(-1).startsAt + 5000; v = await s.act(a, "sync"); assert.equal(my(v).teams[0].f === "2-1-1" || my(v).teams[1].f === "2-1-1", true);
-  assert.equal((await s.try(a, "plan", { boss: my(v).plan.bosses[0].id })).status, 400, "the manager is fixed after kick-off");
-  const max = my(v).plan.subs, line = my(v).plan.line.map(c => c.id), on = my(v).plan.bench[0], off = my(v).plan.line[4];
-  line[4] = on.id; v = await s.act(a, "plan", { line }); assert.equal(my(v).plan.waiting, true); assert.equal(my(v).plan.subs, max - 1);
+  s.t = v.cup.at(-1).startsAt + 5000; v = await s.act(a, "sync"); assert.ok(my(v).teams.some(x => x.f === "2-1-2" && x.mind === "attack" && x.style === "press"));
+  const max = my(v).plan.subs, line = my(v).plan.line.map(c => c.id), on = my(v).plan.bench[0], off = my(v).plan.line[5]; assert.equal(max, 2);
+  line[5] = on.id; v = await s.act(a, "plan", { line }); assert.equal(my(v).plan.waiting, true); assert.equal(my(v).plan.subs, max - 1);
   assert.ok(!my(await s.act(b, "sync")).events.some(e => e.type === "sub" && e.t <= v.now - v.cup.at(-1).startsAt), "the other manager isn't told yet");
   s.t += 9000; v = await s.act(a, "sync"); assert.equal(my(v).plan.waiting, false); assert.ok(my(v).events.some(e => e.type === "sub" && e.text.includes(on.name)));
-  const back = my(v).plan.line.map(c => c.id); back[4] = off.id; assert.equal((await s.try(a, "plan", { line: back })).status, 400, "no coming back on");
-  const many = my(v).plan.line.map(c => c.id); my(v).plan.bench.slice(0, max).forEach((c, i) => { many[i] = c.id; }); assert.equal((await s.try(a, "plan", { line: many })).status, 400, "too many subs");
+  const back = my(v).plan.line.map(c => c.id); back[5] = off.id; assert.equal((await s.try(a, "plan", { line: back })).status, 400, "no coming back on");
+  const both = my(v).plan.line.map(c => c.id); both[1] = my(v).plan.bench[0].id; v = await s.act(a, "plan", { line: both }); assert.equal(my(v).plan.subs, 0); s.t += 9000; v = await s.act(a, "sync"); assert.equal(my(v).plan.bench.length, 0, "the bench is used up");
   while (!my(v).over) { s.t += 1000; v = await s.act(a, "sync"); }
   assert.equal((await s.try(a, "plan", { mind: "defend" })).status, 409);
 });
@@ -218,14 +230,14 @@ test("managing after a red card: a gap you can move but not fill, and it stays s
     M.advance(m, red + 5000, T, rng); // decided well ahead, as at 3x speed
     let v = view(red - 1); assert.ok(ids(v).includes(id)); assert.equal(v.plan.line.filter(c => c.gone).length, 0); assert.ok(!v.teams[0].line.includes(null));
     v = view(red); const now = ids(v), gap = now.indexOf(null); assert.ok(gap > 0 && !now.includes(id)); assert.equal(v.plan.line[gap].name, M.cardOf(x, id).name); assert.ok(!v.plan.bench.some(c => c.id === id));
-    const spare = v.plan.bench[0].id, full = [...now]; full[gap] = spare; assert.match(M.change(m, 0, { line: full }, red), /down to 4/);
+    const spare = v.plan.bench[0].id, full = [...now]; full[gap] = spare; assert.match(M.change(m, 0, { line: full }, red), /down to 5/);
     full[gap] = id; assert.match(M.change(m, 0, { line: full }, red), /sent off/);
     const noKeeper = [...now]; [noKeeper[0], noKeeper[gap]] = [null, now[0]]; assert.match(M.change(m, 0, { line: noKeeper }, red), /in goal/);
-    const other = gap === 4 ? 3 : 4, moved = [...now]; [moved[gap], moved[other]] = [moved[other], null]; assert.equal(M.change(m, 0, { line: moved }, red), null); assert.deepEqual(x.plan.line, moved);
+    const other = gap === 5 ? 4 : 5, moved = [...now]; [moved[gap], moved[other]] = [moved[other], null]; assert.equal(M.change(m, 0, { line: moved }, red), null); assert.deepEqual(x.plan.line, moved);
     for (const f of Object.keys(M.SHAPES)) { assert.equal(M.change(m, 0, { f }, red), null); assert.equal(x.plan.line.filter(id => id === null).length, 1); assert.ok(x.plan.line[0] !== null); }
     // A swap made before anyone knew about the red: the new player doesn't make it five again.
     const next = M.newMatch(team(DEEP, rng, PLAIN), team(DEEP, rng, PLAIN), rng); M.advance(next, 0, T, rng); const y = next.teams[0], out = y.live.line[3], swap = y.plan.line.map(id => (id === out ? y.ids.find(id => !y.live.line.includes(id)) : id));
-    y.sent.push({ id: out, t: 100 }); assert.equal(M.change(next, 0, { line: swap }, 50), null); M.advance(next, 9000, T, rng); assert.equal(y.live.line.filter(id => id !== null).length, 5 - y.sent.length); assert.equal(y.used.length, 0);
+    y.sent.push({ id: out, t: 100 }); assert.equal(M.change(next, 0, { line: swap }, 50), null); M.advance(next, 9000, T, rng); assert.equal(y.live.line.filter(id => id !== null).length, 6 - y.sent.length); assert.equal(y.used.length, 0);
     M.advance(m, Infinity, T, rng); assert.notEqual(m.winner, null);
   }
 });
@@ -235,10 +247,10 @@ test("a star who is sent off or hurt misses the next round", async () => {
     assert.ok(seed < 160); const s = site(seed), host = await s.host("P1"); for (let i = 0; i < 3; i++) await s.act(host, "bot");
     let v = await s.act(host, "start"); while (v.phase !== "cup") { s.t += 2000; v = await s.act(host, "sync"); }
     while (v.phase === "cup" && v.cup.length === 1) { s.t += 2000; v = await s.act(host, "sync"); }
-    const raw = JSON.parse(await s.store.read(`room/${host.code}`)), [semi, final] = raw.cup;
+    const raw = JSON.parse(await s.store.read(roomKey(host.code))), [semi, final] = raw.cup;
     for (const m of final.matches) for (const [side, id] of [m.a, m.b].entries()) {
       const was = semi.matches.find(x => x.a === id || x.b === id), out = M.missing(was.teams[was.a === id ? 0 : 1]), now = m.teams[side];
-      assert.deepEqual(now.miss, out); for (const x of out) { assert.ok(!now.ids.includes(x.id)); seen++; } assert.ok(now.ids.length >= 7 && now.live.line.every(x => now.ids.includes(x)));
+      assert.deepEqual(now.miss, out); for (const x of out) { assert.ok(!now.ids.includes(x.id)); seen++; } assert.ok(now.ids.length === 8 && now.live.line.every(x => now.ids.includes(x)));
     }
   }
 });

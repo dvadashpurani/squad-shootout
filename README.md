@@ -5,18 +5,24 @@ A multiplayer football game for 2 to 8 friends. One of you hosts a room, everyon
 ## How a game goes
 
 1. **The draft.** Each penalty has a star card on it. The shooter and the keeper secretly choose left, centre or right. If they choose differently it's a goal and the shooter gets the star. If they match, it's saved and the keeper gets the star.
-2. **Your five.** Goalkeeper, defender, midfielder, two forwards. Your best players start, extras sit on the bench, and gaps are filled by an academy kid rated 55.
+2. **Your squad.** Six start: a goalkeeper, two defenders, a midfielder and two forwards. Two more sit on the bench. Your best players start, and gaps are filled by an academy kid rated 55. If you win more than eight stars, the rest are left out, and step in when someone misses a match.
 3. **Calling it.** With three or more players, everyone else calls goal or save. A right call makes your academy kids better: +2 rating for a goal, +4 for a save, up to 75.
-4. **The managers.** The last round of penalties is for managers. Each one brings a way of playing.
-5. **The cup.** A live five-a-side knockout, with you in charge. Better squads usually win, but not always.
+4. **The managers.** The last penalty is for two managers. The winner gets one and the other player gets the other, so nobody goes without. With more players there's one of these penalties for each pair, and an odd player out is given a manager. Each manager brings a way of playing.
+5. **The cup.** A live six-a-side knockout, with you in charge. Better squads usually win, but not always.
 
-Everyone takes the same number of penalties, and cards in the same round have similar ratings.
+Everyone takes the same number of penalties for the stars, and cards in the same round have similar ratings. With two or three players there are two rounds for each position, so you get four goes at a star goalkeeper: two shooting and two saving. With more players there's one goalkeeper round, so you get two.
 
-| Players | Penalties | Rough length |
-|---|---|---|
-| 2 | 14 | 5 minutes |
-| 4 | 24 | 8 minutes |
-| 8 | 40 | 14 minutes |
+| Players | Penalties for stars | For managers | Stars each, on average |
+|---|---|---|---|
+| 2 | 16 | 1 | 8 |
+| 3 | 24 | 1 | 8 |
+| 4 | 24 | 2 | 6 |
+| 5 | 30 | 2 | 6 |
+| 6 | 30 | 3 | 5 |
+| 7 | 35 | 3 | 5 |
+| 8 | 40 | 4 | 5 |
+
+Bigger games have fewer each, so they don't drag on. To change that, edit `roundPositions` in `server/rules.mjs`.
 
 Everyone can send emojis during penalties and matches. The Sound button at the top has separate volumes for the music and the crowd. Browsers keep a page silent until you tap or press a key.
 
@@ -26,12 +32,13 @@ If someone goes quiet, the game picks for them when the clock runs out. If they 
 
 You get 20 seconds to set up before kick-off (less if everyone presses "I'm ready"), and half-time lasts 10. During play, a change counts from the next break, a few seconds later.
 
-- **Formation:** 1-1-2, 1-2-1, 2-1-1 or 2-2. Pick the one that suits your stars: someone out of position loses 18 to 38 rating points.
+- **Formation:** 2-1-2, 2-2-1, 3-1-1 or 1-2-2. Pick the one that suits your stars: someone out of position loses 18 to 38 rating points.
 - **Approach:** defend, balanced or attack. Attacking means more goals at both ends.
 - **Style:** high press beats possession, possession beats counter, counter beats high press. You can see the other team's style above the pitch.
-- **Subs:** three a match, and nobody comes back on. Players tire, and pressing tires them faster.
+- **Subs:** two a match, one for each player on the bench, and nobody comes back on. Players tire, and pressing tires them faster.
 - **Cards:** a second yellow is a red. After a red card you're a player short: you can move the gap to another position, but not fill it. Expect one or two yellows a match, and a red in about one match in six.
 - **Injuries:** a hurt player loses 20 rating points until you sub them, in about one match in four.
+- **Penalties:** if a match ends level, you take the penalties yourselves, as in the draft: one of you shoots, the other dives, and you have 10 seconds to choose. It's five each, then sudden death. Your best players go first, and your goalkeeper stays in goal. The match speed makes no difference here.
 - **Next round:** anyone sent off or hurt misses it.
 - **Speed:** the host can play the matches at 1x, 2x or 3x. It counts for everyone, because all matches share one clock. Half-time gets shorter too.
 
@@ -47,8 +54,8 @@ You get 20 seconds to set up before kick-off (less if everyone presses "I'm read
 | Rinus Michels | Total football | Players lose very little when out of position |
 | Arsène Wenger | Beautiful football | Much stronger attack, with possession |
 | Marcelo Bielsa | Non-stop press | Stronger everywhere but tires quickly, with high press |
-| Sarina Wiegman | Super subs | A fourth sub, and subs play above their rating |
-| Antonio Conte | Wing-back runs | Stronger attack in a 2-1-1 |
+| Sarina Wiegman | Super subs | Subs play far above their rating |
+| Antonio Conte | Wing-back runs | Stronger attack in a 3-1-1 |
 
 They are all about equally strong. The tests play thousands of matches to check that.
 
@@ -98,6 +105,7 @@ Rooms are kept in a free Upstash Redis database, connected in the Vercel project
 | `server/cards.mjs` | The star players and their ratings |
 | `server/managers.mjs` | The managers and their tactics |
 | `server/match.mjs` | The live match: formations, styles, goals, cards and injuries |
+| `server/shootout.mjs` | Penalties after a level match |
 | `server/rules.mjs` | The draft, squads and cup |
 | `server/rooms.mjs` | Rooms, turns and timers (`TIME` at the top) |
 | `public/app.js`, `public/style.css` | The screens and how they look |

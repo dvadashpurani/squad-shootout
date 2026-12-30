@@ -1,17 +1,19 @@
-// The live five-a-side match, and what a manager can change during it.
+// The live six-a-side match, and what a manager can change during it.
 // A match is made one passage of play at a time: a few passes, then a shot or a lost ball. Each passage uses the
 // line-ups and tactics at that moment, so a change counts from the next one. Nothing further ahead exists yet.
 // Times are milliseconds since kick-off. `T` holds the lengths: { half, break, penKick }.
 import { CARDS } from "./cards.mjs";
-import { academyRating, pick } from "./rules.mjs";
+import { BENCH, SLOTS, academyRating, pick, squad } from "./rules.mjs";
+
+const SIDE = SLOTS.length; // players on the pitch for each team
 
 /* ---------- Tactics: change these numbers to rebalance the game, then run npm test ---------- */
 // at: where each player stands, as [distance from own goal, distance across], both 0 to 100.
 export const SHAPES = {
-  "1-1-2": { slots: ["GK", "DEF", "MID", "FWD", "FWD"], at: [[4, 50], [25, 50], [46, 50], [70, 27], [70, 73]], att: 4, def: -4, mid: 0 },
-  "1-2-1": { slots: ["GK", "DEF", "MID", "MID", "FWD"], at: [[4, 50], [25, 50], [48, 24], [48, 76], [72, 50]], att: -2, def: -2, mid: 7 },
-  "2-1-1": { slots: ["GK", "DEF", "DEF", "MID", "FWD"], at: [[4, 50], [25, 27], [25, 73], [47, 50], [71, 50]], att: -5, def: 5, mid: 0 },
-  "2-0-2": { slots: ["GK", "DEF", "DEF", "FWD", "FWD"], at: [[4, 50], [27, 27], [27, 73], [66, 30], [66, 70]], att: 5, def: 5, mid: -12 },
+  "2-1-2": { slots: ["GK", "DEF", "DEF", "MID", "FWD", "FWD"], at: [[4, 50], [25, 27], [25, 73], [47, 50], [70, 27], [70, 73]], att: 2, def: 2, mid: -2 },
+  "2-2-1": { slots: ["GK", "DEF", "DEF", "MID", "MID", "FWD"], at: [[4, 50], [24, 28], [24, 72], [48, 24], [48, 76], [71, 50]], att: -2, def: 1, mid: 5 },
+  "3-1-1": { slots: ["GK", "DEF", "DEF", "DEF", "MID", "FWD"], at: [[4, 50], [28, 18], [22, 50], [28, 82], [47, 50], [71, 50]], att: -5, def: 7, mid: 0 },
+  "1-2-2": { slots: ["GK", "DEF", "MID", "MID", "FWD", "FWD"], at: [[4, 50], [23, 50], [46, 25], [46, 75], [71, 28], [71, 72]], att: 5, def: -6, mid: 4 },
 };
 export const STYLES = {
   press: { beats: "possession", mid: 7, tire: 1.45, passes: 1 },
@@ -19,11 +21,11 @@ export const STYLES = {
   counter: { beats: "press", mid: 0, tire: 1, passes: 0 },
 };
 export const MINDS = { defend: { att: -8, def: 8, tire: 0.9 }, balanced: { att: 0, def: 0, tire: 1 }, attack: { att: 8, def: -8, tire: 1.15 } };
-export const SUBS = 3;
+export const SUBS = BENCH;
 const STYLE_EDGE = 3;   // rating points gained by the style that beats the other one
 const TIRE = 0.32;      // energy lost per match minute, out of 100
 const TIRED = 0.22;     // rating points lost per point of energy
-const SHOT = 0.5, GOAL = 0.235, SPREAD = 76; // chance of a shot per passage, of scoring it, and how much ratings matter
+const SHOT = 0.5, GOAL = 0.285, SPREAD = 76; // chance of a shot per passage, of scoring it, and how much ratings matter
 const WEIGHT = { att: { GK: 0, DEF: 0.1, MID: 0.26, FWD: 0.32 }, def: { GK: 0.42, DEF: 0.32, MID: 0.17, FWD: 0.05 }, mid: { GK: 0.05, DEF: 0.2, MID: 0.6, FWD: 0.15 } };
 const SHOOTS = { GK: 0, DEF: 0.1, MID: 0.24, FWD: 0.36 }, WINS = { GK: 0, DEF: 0.5, MID: 0.35, FWD: 0.15 }, FREE = { GK: 0, DEF: 0.25, MID: 0.5, FWD: 0.25 };
 // Fouls and injuries. FOUL: how many lost balls are really a foul. Then the chance that a foul is a red, a yellow, or hurts someone.
@@ -46,7 +48,7 @@ const NONE = {};
 const boostOf = plan => (plan.boss === null ? NONE : CARDS[plan.boss].boost);
 export const suits = plan => { const b = boostOf(plan); return b !== NONE && (!b.style || b.style === plan.style) && (!b.mind || b.mind === plan.mind) && (!b.f || b.f === plan.f); };
 const boost = team => (suits(team.live) ? boostOf(team.live) : NONE);
-const subsLeft = team => SUBS + (boostOf(team.plan).supersub ? 1 : 0) - team.used.length;
+const subsLeft = team => SUBS - team.used.length;
 // flexible: the manager shrinks the loss for playing out of position. supersub: players who came on get a lift.
 export function rated(team, id, pos) {
   const c = cardOf(team, id), b = boostOf(team.plan);
@@ -56,7 +58,7 @@ const has = (list, id) => list.some(x => x.id === id); // booked, hurt and sent 
 const level = (team, id, pos) => (id === null ? GAP : rated(team, id, pos) - (100 - team.energy[id]) * TIRED - (has(team.hurt, id) ? HURT : 0));
 
 export function bestLine(team, f, ids = team.ids) {
-  const left = [...ids], { slots } = SHAPES[f], line = Array(5).fill(null);
+  const left = [...ids], { slots } = SHAPES[f], line = Array(SIDE).fill(null);
   const take = (i, ok) => {
     const best = left.filter(ok).sort((a, b) => rated(team, b, slots[i]) - rated(team, a, slots[i]))[0];
     if (best !== undefined) { line[i] = best; left.splice(left.indexOf(best), 1); }
@@ -87,13 +89,13 @@ const lineTotal = (team, line, f) => line.reduce((s, id, i) => s + rated(team, i
 // plan is what the manager wants; live is what's on the pitch. They meet at the next break in play.
 // miss: stars who can't play this match, as { id, why: "red" or "hurt" }.
 export function newTeam(cardIds, calls, { plan = null, auto = false, rng, miss = [] } = {}) {
-  const bosses = cardIds.filter(id => CARDS[id].pos === "MGR"), own = cardIds.filter(id => !bosses.includes(id) && !has(miss, id)), kids = Math.max(2, 8 - own.length);
-  const team = { ids: [...own, ...Array.from({ length: kids }, (_, i) => "k" + i)], bosses, kid: academyRating(calls), energy: {}, used: [], fresh: [], past: [], booked: [], hurt: [], sent: [], miss };
+  const { slots, bench, manager } = squad(cardIds.filter(id => !has(miss, id))); let kids = 0;
+  const team = { ids: [...slots, ...bench].map(c => c.id ?? "k" + kids++), kid: academyRating(calls), energy: {}, used: [], fresh: [], past: [], booked: [], hurt: [], sent: [], miss };
   for (const id of team.ids) team.energy[id] = 100;
   if (plan) { team.plan = { ...plan }; if (!plan.line.every(id => team.ids.includes(id))) team.plan.line = bestLine(team, plan.f); }
   else {
-    const boss = bosses.length ? pick(bosses, rng) : null, b = boostOf({ boss }), p = team.plan = { boss, style: b.style || pick(Object.keys(STYLES), rng), mind: b.mind || "balanced" };
-    p.f = b.f || (auto ? Object.keys(SHAPES).map(k => ({ k, n: lineTotal(team, bestLine(team, k), k) + rng() * 8 })).sort((a, b) => b.n - a.n)[0].k : "1-1-2");
+    const boss = manager?.id ?? null, b = boostOf({ boss }), p = team.plan = { boss, style: b.style || pick(Object.keys(STYLES), rng), mind: b.mind || "balanced" };
+    p.f = b.f || (auto ? Object.keys(SHAPES).map(k => ({ k, n: lineTotal(team, bestLine(team, k), k) + rng() * 8 })).sort((a, b) => b.n - a.n)[0].k : "2-1-2");
     p.line = bestLine(team, p.f);
   }
   team.live = team.plan;
@@ -114,12 +116,6 @@ export function quality(team, other, late = false) {
 export function change(m, side, body, t = 0) {
   const team = m.teams[side], live = m.gen > 0, plan = { ...team.plan }, gone = team.sent.filter(x => x.t <= t).map(x => x.id);
   plan.line = without(team, plan.line, gone);
-  if (body.boss !== undefined) {
-    if (live) return "You can only change manager before kick-off.";
-    if (!team.bosses.includes(body.boss)) return "That manager isn't yours.";
-    const b = CARDS[plan.boss = body.boss].boost; // a new manager brings their own way of playing
-    team.plan = plan; plan.style = b.style || plan.style; plan.mind = b.mind || "balanced"; plan.f = b.f || plan.f; plan.line = bestLine(team, plan.f);
-  }
   if (body.f !== undefined) {
     if (!Object.hasOwn(SHAPES, String(body.f))) return "That isn't a formation.";
     plan.f = String(body.f); plan.line = live ? arrange(team, plan.line, plan.f) : bestLine(team, plan.f);
@@ -128,8 +124,8 @@ export function change(m, side, body, t = 0) {
   if (body.mind !== undefined) { if (!Object.hasOwn(MINDS, String(body.mind))) return "That isn't a tactic."; plan.mind = String(body.mind); }
   if (body.line !== undefined) {
     const l = body.line;
-    const ids = Array.isArray(l) ? l.filter(id => id !== null) : [], room = 5 - gone.length;
-    if (!Array.isArray(l) || l.length !== 5 || new Set(ids).size !== ids.length || ids.length < room || !ids.every(id => team.ids.includes(id))) return "That isn't a valid line-up.";
+    const ids = Array.isArray(l) ? l.filter(id => id !== null) : [], room = SIDE - gone.length;
+    if (!Array.isArray(l) || l.length !== SIDE || new Set(ids).size !== ids.length || ids.length < room || !ids.every(id => team.ids.includes(id))) return "That isn't a valid line-up.";
     if (ids.some(id => gone.includes(id))) return "That player has been sent off.";
     if (ids.length > room) return `You're down to ${room} players.`;
     if (l[0] === null) return "Someone has to go in goal.";
@@ -141,7 +137,6 @@ export function change(m, side, body, t = 0) {
   return null;
 }
 const STYLE_NAME = { press: "a high press", possession: "possession football", counter: "counter attacks" }, MIND_NAME = { defend: "defending deeper", balanced: "a balanced approach", attack: "all-out attack" };
-export const shapeName = f => (f === "2-0-2" ? "2-2" : f);
 
 function applyPlans(m, t, T) {
   m.teams.forEach((team, side) => {
@@ -153,7 +148,7 @@ function applyPlans(m, t, T) {
     team.past = [...team.past.filter(x => x.to > t - KEEP), { ...was, to: t }]; // pages show the old line-up until their clock gets here
     const on = plan.line.filter(id => id !== null && !was.line.includes(id)), off = was.line.filter(id => id !== null && !plan.line.includes(id) && !has(team.sent, id));
     on.forEach((id, i) => { team.used.push(off[i]); team.fresh.push(id); m.events.push({ t, m: minute(t, T), side, type: "sub", card: typeof id === "number" ? id : null, p: plan.line.indexOf(id), text: `${cardOf(team, id).name.replace("Academy", "An academy")} comes on for ${cardOf(team, off[i]).name.replace("Academy", "an academy")}.` }); });
-    const news = [plan.f !== was.f && `a ${shapeName(plan.f)}`, plan.style !== was.style && STYLE_NAME[plan.style], plan.mind !== was.mind && MIND_NAME[plan.mind]].filter(Boolean);
+    const news = [plan.f !== was.f && `a ${plan.f}`, plan.style !== was.style && STYLE_NAME[plan.style], plan.mind !== was.mind && MIND_NAME[plan.mind]].filter(Boolean);
     if (news.length) m.events.push({ t, m: minute(t, T), side, type: "plan", text: `Tactical change: ${news.join(" and ")}.` });
   });
 }
@@ -199,9 +194,9 @@ function weighted(team, table, rng, not = -1) {
   return w.lastIndexOf(Math.max(...w));
 }
 
-function passage(m, T, rng, auto) {
+function passage(m, T, rng, auto, play) {
   const t0 = m.gen, half = t0 < T.half + T.break ? 1 : 2, end = half === 1 ? T.half : fullTime(T);
-  if (end - t0 < 2100) return whistle(m, half, T, rng);
+  if (end - t0 < 2100) return whistle(m, half, T, rng, play);
   m.teams.forEach((team, side) => {
     const rate = TIRE * STYLES[team.live.style].tire * MINDS[team.live.mind].tire * (boost(team).tire ?? 1) * (Math.min(t0, end) - m.last) / T.half * 45;
     team.live.line.forEach((id, i) => { if (id !== null) team.energy[id] = Math.max(25, Math.round((team.energy[id] - Math.max(0, rate) * (i ? 1 : 0.3)) * 10) / 10); }); // keepers hardly tire
@@ -218,7 +213,7 @@ function passage(m, T, rng, auto) {
   const put = (t, side, p, u, v, k, more) => { const [x, y] = s === 0 ? [u, v] : [100 - u, 100 - v]; m.steps.push({ t: Math.round(t), s: side, p, x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, k, ...more }); };
 
   const { from } = m.next, free = from === "free";
-  let p = from === "kick" ? 4 : from === "keeper" ? 0 : corner ? weighted(team, { GK: 0, DEF: 0.2, MID: 1, FWD: 0.2 }, rng) : free ? weighted(team, FREE, rng) : m.next.p, t = t0 + 60;
+  let p = from === "kick" ? SIDE - 1 : from === "keeper" ? 0 : corner ? weighted(team, { GK: 0, DEF: 0.2, MID: 1, FWD: 0.2 }, rng) : free ? weighted(team, FREE, rng) : m.next.p, t = t0 + 60;
   if (team.live.line[p] === null) p = weighted(team, SHOOTS, rng);
   const u0 = from === "kick" ? 50 : from === "keeper" ? 6 : corner ? 99 : m.next.u, v0 = from === "win" || free ? m.next.v : corner ? (rng() < 0.5 ? 1 : 99) : 50;
   put(t, s, p, u0, v0, from === "kick" || free ? from : corner ? "corner" : "ball");
@@ -274,7 +269,7 @@ function passage(m, T, rng, auto) {
   }
 }
 
-function whistle(m, half, T, rng) {
+function whistle(m, half, T, rng, play) {
   if (half === 1) {
     m.gen = m.last = T.half + T.break; m.next = { side: 1 - (m.first ?? 0), from: "kick" };
     for (const team of m.teams) for (const id of team.ids) team.energy[id] = Math.min(100, team.energy[id] + 6); // a breather at half-time
@@ -284,14 +279,16 @@ function whistle(m, half, T, rng) {
   for (const team of m.teams) if (team.live.line.some(id => has(team.sent, id))) { // sent off in the last move: gone before any penalties
     team.past.push({ ...team.live, to: m.gen }); team.live = team.plan = { ...team.live, line: without(team, team.live.line, team.sent.map(x => x.id)) };
   }
+  if (m.goals[0] === m.goals[1] && play) { m.level = true; m.endsAt = null; return; } // the managers take the penalties: see shootout.mjs
   if (m.goals[0] === m.goals[1]) { m.pens = shootout(m.teams, rng); m.endsAt += (m.pens.kicks.length + 1) * T.penKick; }
   const [a, b] = m.pens ? m.pens.score : m.goals; m.winner = a > b ? 0 : 1;
 }
 
 // Makes everything due up to time `upto`. Returns true if the match changed.
-export function advance(m, upto, T, rng, auto = [false, false]) {
+// play: stop if it ends level, so the players can take the penalties. Otherwise they're simulated.
+export function advance(m, upto, T, rng, auto = [false, false], play = false) {
   let changed = false;
-  while (m.endsAt === null && m.gen <= upto) { if (m.gen === 0) m.first = m.next.side; passage(m, T, rng, auto); changed = true; }
+  while (m.endsAt === null && !m.level && m.gen <= upto) { if (m.gen === 0) m.first = m.next.side; passage(m, T, rng, auto, play); changed = true; }
   return changed;
 }
 
@@ -313,7 +310,7 @@ function shootout(teams, rng) {
 // t: time since kick-off. lead: how far ahead the page may load, so movement stays smooth between polls.
 export function matchView(m, t, T, { lead = 0, mine = -1, brief = false } = {}) {
   const over = m.endsAt !== null && t >= m.endsAt, seen = m.events.filter(e => e.t <= t);
-  const kicks = m.pens && t >= fullTime(T) ? m.pens.kicks.slice(0, Math.max(0, Math.floor((t - fullTime(T)) / T.penKick))) : null;
+  const kicks = m.shoot ? m.shoot.kicks.map(({ side, ok }) => ({ side, ok })) : m.pens && t >= fullTime(T) ? m.pens.kicks.slice(0, Math.max(0, Math.floor((t - fullTime(T)) / T.penKick))) : null;
   const v = { clock: minute(t, T), over, winner: over ? m.winner : null, goals: [0, 1].map(s => seen.filter(e => e.type === "goal" && e.side === s).length), pens: kicks };
   if (brief) return v;
   const from = m.steps.findLastIndex(s => s.t <= t - 3000), known = (list, id) => list.some(x => x.id === id && x.t <= t);
@@ -328,9 +325,9 @@ export function matchView(m, t, T, { lead = 0, mine = -1, brief = false } = {}) 
     const show = (id, pos) => { const c = cardOf(team, id); return { ...c, pos: pos || c.pos || "ANY", own: c.pos || "ANY", rating: pos ? rated(team, id, pos) : c.rating, energy: Math.round(team.energy[id]), booked: known(team.booked, id), hurt: known(team.hurt, id) }; };
     // A red card can be decided a moment before the page's clock reaches it. Until then, the player is shown as usual.
     const sent = team.sent.filter(x => x.t <= t), secret = team.sent.filter(x => x.t > t), line = plan.line.map(id => (has(sent, id) ? null : id)); let gap = 0;
-    for (let i = 4, k = line.filter(id => id === null).length; i > 0 && k > sent.length; i--) if (line[i] === null) { line[i] = secret.pop().id; k--; }
+    for (let i = SIDE - 1, k = line.filter(id => id === null).length; i > 0 && k > sent.length; i--) if (line[i] === null) { line[i] = secret.pop().id; k--; }
     v.plan = {
-      f: plan.f, style: plan.style, mind: plan.mind, boss: plan.boss, bosses: team.bosses.map(id => CARDS[id]), suits: suits(plan), subs: subsLeft(team) - (m.gen > 0 ? plan.line.filter(id => id !== null && !team.live.line.includes(id)).length : 0),
+      f: plan.f, style: plan.style, mind: plan.mind, boss: plan.boss === null ? null : CARDS[plan.boss], suits: suits(plan), subs: subsLeft(team) - (m.gen > 0 ? plan.line.filter(id => id !== null && !team.live.line.includes(id)).length : 0),
       waiting: m.gen > 0 && JSON.stringify(plan) !== JSON.stringify(team.live),
       line: line.map((id, i) => (id === null ? { gone: true, pos: slots[i], name: cardOf(team, sent[gap++].id).name } : show(id, slots[i]))),
       bench: team.ids.filter(id => !line.includes(id) && !team.used.includes(id) && !has(team.sent, id)).map(id => show(id)), off: team.used.map(id => show(id)),

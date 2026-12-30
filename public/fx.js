@@ -34,6 +34,7 @@ export function confetti(host) {
     rain(colours, n = 160) {
       add(n, (i, w, h) => ({ x: Math.random() * w, y: -Math.random() * h * 0.9, vx: (Math.random() - 0.5) * 90 * unit, vy: 90 * unit, life: 3 + Math.random() * 2, colour: any(colours) }));
     },
+    clear() { bits = []; }, // the next frame wipes the canvas
     stop() { cancelAnimationFrame(raf); raf = 0; bits = []; },
   };
 }

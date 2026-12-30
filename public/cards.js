@@ -20,7 +20,7 @@ const FLAG = {
   CMR: cols("#007a5e", "#ce1126", "#fcd116") + star(15, 10, 3.2, "#fcd116"), MAR: `<rect width="30" height="20" fill="#c1272d"/>` + star(15, 10, 5, "#006233"),
   KOR: `<rect width="30" height="20" fill="#fff"/><path d="M10.5 10a4.5 4.5 0 019 0z" fill="#cd2e3a"/><path d="M10.5 10a4.5 4.5 0 009 0z" fill="#0047a0"/><path d="M4 5l3-2.500M23 2.5 26 5M4 15l3 2.500M23 17.500l3-2.5" stroke="#111" stroke-width="1.8"/>`,
   CRO: rows("#f00", "#fff", "#171796") + `<rect x="12" y="5.5" width="6" height="7" fill="#fff"/><path d="M12 5.500h2v2.300h-2zM16 5.500h2v2.300h-2zM14 7.800h2v2.300h-2zM12 10.100h2v2.400h-2zM16 10.100h2v2.400h-2z" fill="#f00"/>`,
-  CZE: rows("#fff", "#d7141a") + `<path d="M0 0l15 10L0 20z" fill="#11457e"/>`, URS: `<rect width="30" height="20" fill="#cc0000"/>` + star(7, 6, 3.4, "#ffd700"),
+  CZE: rows("#fff", "#d7141a") + `<path d="M0 0l15 10L0 20z" fill="#11457e"/>`, URS: `<rect width="30" height="20" fill="#cc0000"/><path d="M8.6 5.4a3.7 3.7 0 1 1-5 5.2M4.6 6.6l5.2 5.6M3.6 8l2.4-2.4" fill="none" stroke="#ffd700" stroke-width="1.3"/>` + star(7, 2.9, 1.5, "#ffd700"),
 };
 export const flag = nat => `<svg class="flag" viewBox="0 0 30 20" role="img" aria-label="${nat}">${FLAG[nat] || rows("#888")}</svg>`;
 
