@@ -1,0 +1,13 @@
+{
+  "name": "squad-shootout",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A multiplayer penalty-shootout football draft with room codes.",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "dev": "node tools/dev-server.mjs",
+    "wifi": "node tools/dev-server.mjs --wifi",
+    "test": "node --test test/*.test.mjs"
+  }
+}
